@@ -1,28 +1,57 @@
 # Changelog
 
-## 0.7.0 (not released yet)
+## Unreleased
 
-Soft parts: animal ears that move on their own. A page written for 0.6 needs no change, and a model without
+Soft parts: regions of a character that move on their own. Animal ears that swing and twitch, cheeks a pointer
+presses and pulls, and soft masses that sway with the body. A page written for 0.6 needs no change, and a model without
 `rig.parts` plays exactly as before.
 
 ### New
 
 - **Soft parts** (`rig.parts`, format 4.3): regions of the picture that move on their own, added to a character after
-  it is built and changing no image. The first kind is an upright animal ear: it swings a little as the head moves and
-  twitches now and then (every 5–10 s). Every layer in its region moves alike, so the copy of the ear a build paints
-  behind it moves with it and nothing under it shows. See [API.md](API.md#soft-parts) and
-  [FORMAT.md](FORMAT.md#appendix-e-soft-parts-rigparts-43).
-- **`tuning.parts`**, a feel setting (`setTuning({ parts })`): how far they move, 0 off (the picture as without them),
-  at most 2. `player.model.parts` lists the parts a model has; a page that may run on an older player asks it before
-  offering the setting.
-- **Format 4.3**: `rig.parts` and `tuning.parts` in the schema. Readers before 0.7 ignore them: the same picture, the
-  ears still. An entry of a kind a reader does not know is skipped, and one that is not valid is dropped while the model
-  plays on.
-- `@livliv-dev/player/runtime`: `readParts` and `partsGain` (`rig.parts` and `tuning.parts` read as the renderer reads
-  them), `EAR` (an ear's defaults and ranges) and `Puppet.softParts`.
-- Limits for `rig.parts` as untrusted input: 32 entries, 8 ears, 16 points a spine; their fields are weighed at load at
-  no more than 262 144 lattice points, measuring a point against a segment of a spine no more than 4 194 304 times
-  (`LIMITS.parts`, `ears`, `partPoints`, `partVertices`, `partWork`).
+  it is built and changing no image. Every layer in a region moves alike, so what a build paints behind it moves with
+  it and nothing under it shows. Three kinds (see [API.md](API.md#soft-parts) and
+  [FORMAT.md](FORMAT.md#appendix-e-soft-parts-rigparts-43)):
+  - **ear**: an upright animal ear swings a little as the head moves and twitches now and then (every 5–10 s).
+  - **cheek**: a pointer presses it (a dent) and pulls it a little way, and it springs back when let go. Nothing else
+    moves it. The pull stops short of where the picture would fold, whatever the model asks.
+  - **mass**: one or two lobes (a plush mascot's belly, say) sway as the body and the head move, rise with a breath and
+    dip as the mouth opens; the second lobe a little out of step with the first.
+  - Any kind may carry cuts across an axis, lines kept still (pins), a mask of how much each place may move, and layer
+    groups left where they are (`avoid`); a part that `needs` a field a player does not know is skipped by it.
+- **The pointer on a cheek**: `player.touch('down' | 'move' | 'up' | 'cancel', x, y)` in the model's px
+  (`canvasToModel`), as `poke` takes them. `'down'` says whether a cheek took the pointer: keep the gesture from your
+  other uses of it then; not taken, it is yours. `player.touching` says whether one is held. While held the idle motion
+  keeps still and the character keeps looking where the press went down.
+- **The touch reaction** (`player.touchReaction`): while a cheek is held, and 1.2 s after, the model's `shy` expression
+  shows at 0.8 (a model built before the standard ids: its own expression labelled as the standard shy one). Another
+  expression, another weight or time, or `null` for none; it does not show while the page shows another expression.
+- **Feel settings** `parts` (all of them) and `partsEar`, `partsCheek`, `partsMass` (each kind on top of it), through
+  `setTuning`: 0 turns them off and the picture is as without them; a kind moves at most twice as far as the model's.
+  `player.model.parts` lists the parts a model has, so a page offers the settings only where they do something.
+- **`partsSeed`** (an option, and `player.partsSeed` for the next load): the ears twitch at the same moments on every
+  run, for tests and recordings.
+- **Format 4.3**: `rig.parts` and `tuning.parts`, `parts_ear`, `parts_cheek`, `parts_mass` in the schema (in a v3 file,
+  `partsEar`, `partsCheek`, `partsMass`). Readers up to 0.6.1 ignore them and draw the same picture, the parts still.
+- `@livliv-dev/player/runtime`: `readParts`, `partsGain` and `PART_KINDS` with their types; on `Puppet`,
+  `parts`, `partsSeed`, `touch()`, `touching`, `touchAt` and `touchReaction`; `LivelyIdle.hold`, which a page driving
+  the runtime itself sets from `puppet.touching` each frame.
+- Limits for `rig.parts` as untrusted input: 32 entries, 8 ears, 4 cheeks, 2 masses, 16 points a spine or a pin's line,
+  4 cuts and 8 pins a part, masks of 16 384 points and 65 536 bytes in all (checked before they are decoded); the
+  fields are weighed once at load at no more than 262 144 lattice points, measuring a point against a segment no more
+  than 4 194 304 times (`LIMITS`).
+- `example/pinch.html`: cheeks to tap and pull on two featured characters, Nana and Kujira. Kujira's model
+  (`characters/p01`) gains her two cheeks and nine expressions (puffed cheeks, speechless, surprised, wink, laughing,
+  wronged, smug, sleepy, smitten: adaptations under her CC BY-NC-SA 4.0); what it had is as it was.
+
+### Notes
+
+- A recording (`PlaybackPose`) does not carry the pointer: a cheek pressed while recording is not in it. Turn touch off
+  while you record. The ears' twitches and the masses' sway are physics: `partsSeed` makes them the same on every run.
+- A 0.6 player puts the new feel settings a 4.3 model carries (`parts`, `parts_ear`, …) into `player.tuning` as they
+  are, though it does not use them; a page that hands `player.tuning` back to `setTuning` there throws. The picture is
+  not affected. From this release a model's own strength that is no number from 0 up is left out.
+
 ## 0.6.1
 
 A fix. A page written for 0.6.0 needs no change.

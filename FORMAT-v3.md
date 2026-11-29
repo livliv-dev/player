@@ -34,6 +34,13 @@ Fields a v3 file carries that players do not read: `params` (a Cubism-style para
 `rig.body.bust`), `anchors.chin_y`, `expressions[].instruction` and `preview`, `profile.class` beyond `input.facing` and
 `input.glasses`, and on some hand-rigged layers `pin`, `field`, `root`, `band`.
 
-Fields added to format 4 later are read from a v3 file under the same names when it has them: the soft parts,
-`rig.parts`, and `tuning.parts` ([FORMAT.md](FORMAT.md#appendix-e-soft-parts-rigparts-43), from LivLiv Player 0.7), as
-livliv.ai writes them into the files it serves.
+Fields added to format 4 later are read from a v3 file when it has them
+([FORMAT.md](FORMAT.md#appendix-e-soft-parts-rigparts-43)): the soft parts, `rig.parts`, under the same names, and the
+soft parts' strengths in `tuning` under v3's names, as its other tuning fields are:
+
+| format 4 | v3 |
+|---|---|
+| `tuning.parts` | `parts` |
+| `tuning.parts_ear` | `partsEar` |
+| `tuning.parts_cheek` | `partsCheek` |
+| `tuning.parts_mass` | `partsMass` |

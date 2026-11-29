@@ -814,9 +814,10 @@
   }
 
   /** soft parts (rig.parts): two ears placed on the hair above the head, as a build places them on animal ears. The
-   *  model without them, with them and tuning.parts 0 in its file, with them and setTuning({ parts: 0 }), and with only
-   *  a kind this player does not know: the same frames, to the pixel. With them on, the frames differ; model.parts lists
-   *  them. And a frame's cost with them and without */
+   *  model without them, with them and tuning.parts 0 in its file, with them and setTuning({ parts: 0 }), with only a
+   *  kind this player does not know, with ears that need a field it does not know, and with ears that avoid every layer
+   *  group: the same frames, to the pixel. With them on, the frames differ; model.parts lists them. And a frame's cost
+   *  with them and without */
   const earsOf = (m) => {
     const h = m.anchors.head, top = m.anchors.top_y
     return ['L', 'R'].map((side, i) => {
@@ -847,9 +848,115 @@
     }
     const none = await play(m), on = await play(withParts(parts)), offFile = await play(withParts(parts, { parts: 0 }))
     const offSet = await play(withParts(parts), { parts: 0 }), unknown = await play(withParts([{ kind: 'x_tail', id: 'tail', spine: [[1, 2], [3, 4]] }]))
+    const needy = await play(withParts(parts.map((e) => ({ ...e, needs: ['x_lean'] }))))
+    const avoided = await play(withParts(parts.map((e) => ({ ...e, avoid: ['head', 'body', 'hair_back', 'hair_side', 'hair_front', 'hair_inner'] }))))
     const vs = (r) => r.shots.map((d, i) => differ(d, none.shots[i]))
-    return { off: [vs(offFile), vs(offSet), vs(unknown)], moves: vs(on), parts: [on.parts, none.parts, unknown.parts],
+    return { off: [vs(offFile), vs(offSet), vs(unknown), vs(needy), vs(avoided)], moves: vs(on), parts: [on.parts, none.parts, unknown.parts, needy.parts],
       ms: [none.ms, on.ms].map((v) => Math.round(v * 100) / 100) }
+  }
+
+  /** soft parts that shift: a mass of two lobes hung low in the middle of the picture (where a mascot's belly or a bag would
+   *  hang; synthetic geometry), and a cheek on each side of the face. Without them, with the mass at partsMass 0 in the file
+   *  and by setTuning, at parts 0, and with only the cheeks (never touched): the same frames, to the pixel. With the mass on,
+   *  as the head and body move, the frames differ; model.parts lists what plays */
+  const shiftsOf = (m) => {
+    const h = m.anchors.head, y = Math.round(m.anchors.bottom_y - 0.2 * (m.anchors.bottom_y - m.anchors.neck_y)), [W] = m.canvas
+    const r = [Math.round(0.4 * h.rx), Math.round(0.3 * h.ry)]
+    const bag = { kind: 'mass', id: 'bag', lobes: [{ center: [Math.round(h.cx - 0.4 * h.rx), y], radius: r }, { center: [Math.round(h.cx + 0.4 * h.rx), y], radius: r }],
+      max: Math.round(0.03 * W), head: [W / 400, W / 1000, W / 400], breath: W / 300, talk: W / 50 }
+    const cheeks = ['L', 'R'].map((side, i) => ({ kind: 'cheek', id: `cheek_${side}`, center: [Math.round(h.cx + (i ? 1 : -1) * 0.5 * h.rx), Math.round(h.cy + 0.35 * h.ry)],
+      radius: [Math.round(0.25 * h.rx), Math.round(0.2 * h.ry)] }))
+    return { bag, cheeks }
+  }
+  window.runPartsShift = async (id) => {
+    const m = bare(await json(id)), { bag, cheeks } = shiftsOf(m)
+    const withParts = (p, tuning) => ({ ...m, rig: { ...m.rig, parts: p }, ...(tuning ? { tuning: { ...m.tuning, ...tuning } } : {}) })
+    const play = async (model, set) => {
+      const p = new Player(canvas, { autoplay: false, followPointer: false, idle: false })
+      const info = await p.load(await filesOf(id, model))
+      p.resize()
+      if (set) p.setTuning(set)
+      const base = p.getPose(), shots = []
+      for (let n = 0; n < 120; n++) {
+        const params = { ...base.params, angleX: 25 * Math.sin(n / 9), angleZ: 10 * Math.sin(n / 13), angleY: 8 * Math.sin(n / 7), bodyX: 6 * Math.sin(n / 11),
+          breath: 0.5 + 0.5 * Math.sin(n / 20), mouthOpen: Math.max(0, Math.sin(n / 4)) }
+        p.renderPose({ ...base, params }, 1 / 60)
+        if (n % 10 === 9) shots.push(pixels())
+      }
+      p.dispose()
+      return { shots, parts: info.parts }
+    }
+    const none = await play(m), on = await play(withParts([bag, ...cheeks]))
+    const offs = [await play(withParts([bag], { parts_mass: 0 })), await play(withParts([bag]), { partsMass: 0 }), await play(withParts([bag, ...cheeks]), { parts: 0 }),
+      await play(withParts(cheeks))]
+    const vs = (r) => r.shots.map((d, i) => differ(d, none.shots[i]))
+    return { off: offs.map(vs), moves: vs(on), parts: [on.parts, offs[3].parts] }
+  }
+
+  /** a pointer on the cheeks (touch): a press on one is taken, dents it and shows the touch reaction; a drag pulls it; let
+   *  go, it springs back and the frames are those without cheeks again, to the pixel. A press off them (above the head),
+   *  or with partsCheek 0, is not taken. With the press's dent and push off (press 0, squish 0) a hold shows the reaction
+   *  alone (the model's 'shy'); with touchReaction null, nothing */
+  window.runPartsTouch = async (id) => {
+    const m = bare(await json(id)), { cheeks } = shiftsOf(m)
+    const play = async (list, set, script) => {
+      const p = new Player(canvas, { autoplay: false, followPointer: false, idle: false })
+      await p.load(await filesOf(id, list ? { ...m, rig: { ...m.rig, parts: list } } : m))
+      p.resize()
+      if (set) p.setTuning(set)
+      const base = p.getPose(), shots = [], log = []
+      for (let n = 0; n < 240; n++) {
+        if (script) log.push(script(p, n))
+        p.renderPose(base, 1 / 60)
+        if (n % 20 === 19) shots.push(pixels())
+      }
+      p.dispose()
+      return { shots, log }
+    }
+    const c = cheeks[0].center, top = [m.anchors.head.cx, Math.max(2, m.anchors.top_y - 10)]
+    // down at 0.25 s, dragged out from 0.5 s, let go at 1.25 s; 4 s in all
+    const script = (p, n) => n === 15 ? p.touch('down', c[0], c[1]) : n >= 30 && n < 75 ? p.touch('move', c[0] - Math.min(40, n - 30), c[1]) : n === 75 ? p.touch('up', c[0] - 40, c[1]) : p.touching
+    const none = await play(null), on = await play(cheeks, null, script)
+    const off = await play(cheeks, null, (p, n) => (n === 15 ? p.touch('down', top[0], top[1]) : p.touching))
+    const zero = await play(cheeks, { partsCheek: 0 }, (p, n) => (n === 15 ? p.touch('down', c[0], c[1]) : p.touching))
+    const quiet = cheeks.map((q) => ({ ...q, press: 0, squish: 0 }))
+    const hold = (p, n) => (n === 15 ? p.touch('down', c[0], c[1]) : n === 100 ? p.touch('up', c[0], c[1]) : p.touching)
+    const shy = await play(quiet, null, hold)
+    const plain = await play(quiet, null, (p, n) => { if (n === 0) p.touchReaction = null; return hold(p, n) })
+    const drag = await play(cheeks, null, (p, n) => { if (n === 0) p.touchReaction = null; return script(p, n) })
+    // the cheeks turned off while one is held and the reaction shows: from that frame on, as none
+    const cut = await play(cheeks, null, (p, n) => (n === 15 ? p.touch('down', c[0], c[1]) : n === 50 ? (p.setTuning({ partsCheek: 0 }), p.touching) : p.touching))
+    // the live loop (draw): a smile the page shows wins over the reaction; the smile as the reaction shows
+    const live = async (list, setup, hold) => {
+      const p = new Player(canvas, { autoplay: false, followPointer: false, idle: false })
+      await p.load(await filesOf(id, list ? { ...m, rig: { ...m.rig, parts: list } } : m))
+      p.resize(); setup(p)
+      const shots = []
+      for (let n = 0; n < 90; n++) { if (n === 10 && hold) p.touch('down', c[0], c[1]); p.draw(1 / 60); if (n % 20 === 19) shots.push(pixels()) }
+      p.dispose()
+      return shots
+    }
+    const smiling = (p) => p.setExpression('smile'), smileReact = (p) => { p.touchReaction = { expression: 'smile', weight: 1, tap: 1 } }
+    const s0 = await live(quiet, smiling, false), s1 = await live(quiet, smiling, true), r0 = await live(quiet, smileReact, false), r1 = await live(quiet, smileReact, true)
+    const vs = (r) => r.shots.map((d, i) => differ(d, none.shots[i]))
+    return { on: vs(on), taken: [on.log[15], on.log[40], on.log[100], off.log[15], zero.log[15]], off: [vs(off), vs(zero), vs(plain)], shy: vs(shy), drag: vs(drag),
+      cut: vs(cut), smileWins: s1.map((d, i) => differ(d, s0[i])), smileReacts: r1.map((d, i) => differ(d, r0[i])) }
+  }
+
+  /** partsSeed: two loads of a model with twitching ears, the same seed, the same frames; another seed, other frames */
+  window.runPartsSeed = async (id) => {
+    const m = bare(await json(id)), parts = earsOf(m).map((e) => ({ ...e, twitch_every: [1, 2] }))
+    const play = async (seed) => {
+      const p = new Player(canvas, { autoplay: false, followPointer: false, idle: false, partsSeed: seed })
+      await p.load(await filesOf(id, { ...m, rig: { ...m.rig, parts } }))
+      p.resize()
+      const base = p.getPose(), shots = []
+      for (let n = 0; n < 480; n++) { p.renderPose(base, 1 / 60); if (n % 20 === 19) shots.push(pixels()) }
+      p.dispose()
+      return shots
+    }
+    const a = await play(7), b = await play(7), c = await play(8)
+    return { same: a.map((d, i) => differ(d, b[i])), other: a.map((d, i) => differ(d, c[i])), moved: a.map((d) => differ(d, a[0])) }
   }
 
   /** soft parts and the idle motion: with Math.random seeded the same, a Player idling (blinks, glances, moves) draws a model
@@ -899,8 +1006,23 @@
       p.dispose()
       return { ms: Math.round(ms), frame: Math.round(frame * 10) / 10, parts: info?.parts?.length ?? null, error }
     }
-    return { plain: await load(m), hostile: await load({ ...m, rig: { ...m.rig, parts: [...wide, ...odd, ...broken] } }) }
+    // every kind at its limits: cheeks with a mask of the most points, 8 pins of 16 points and 4 cuts (small enough for
+    // the load's budget), masses and ears as wide as the canvas with them too (past it: not played); and entries that
+    // are not valid (a mask of the wrong length, of letters that are not base64, a pin of NaN) and that need a field no
+    // player knows
+    const b64 = btoa(String.fromCharCode(...new Uint8Array(LIMITS_MASK).map((_, i) => (i * 37) & 255)))
+    const mask = { origin: [0, 0], step: 2, size: [128, 128], data: b64 }
+    const pins = Array.from({ length: 8 }, (_, k) => ({ line: Array.from({ length: 16 }, (_, i) => [(i * W) / 15, ((k + 0.5) * H) / 8]), near: 1, far: 40 }))
+    const cuts = Array.from({ length: 4 }, (_, k) => ({ axis: k % 2 ? 'x' : 'y', from: -W, to: 2 * W }))
+    const shifts = [...Array.from({ length: 4 }, (_, k) => ({ kind: 'cheek', id: `c${k}`, center: [W / 2, H / 2], radius: [W / 16, H / 16], mask, pins, cuts })),
+      ...Array.from({ length: 2 }, (_, k) => ({ kind: 'mass', id: `m${k}`, lobes: [{ center: [W / 3, H / 2], radius: [W, H] }, { center: [(2 * W) / 3, H / 2], radius: [W, H] }], max: 20, mask, pins, cuts }))]
+    const ears = wide.slice(0, 6).map((e) => ({ ...e, pins, cuts }))
+    const bad = [{ kind: 'cheek', id: 'x1', center: [1, 1], radius: [5, 5], mask: { ...mask, data: b64.slice(4) } }, { kind: 'cheek', id: 'x2', center: [1, 1], radius: [5, 5], mask: { ...mask, data: '!' + b64.slice(1) } },
+      { kind: 'mass', id: 'x3', lobes: [{ center: [1, 1], radius: [5, 5] }], max: 1, pins: [{ line: [[0, 0], [NaN, 1]], near: 0, far: 1 }] }, { kind: 'mass', id: 'x4', lobes: [{ center: [1, 1], radius: [5, 5] }], max: 1, needs: ['x_new'] }]
+    return { plain: await load(m), hostile: await load({ ...m, rig: { ...m.rig, parts: [...wide, ...odd, ...broken] } }),
+      every: await load({ ...m, rig: { ...m.rig, parts: [...shifts, ...ears, ...bad, ...odd.slice(0, 32 - shifts.length - ears.length - bad.length)] } }) }
   }
+  const LIMITS_MASK = 16384
 
   /** the advanced entry, @livliv-dev/player/runtime: the same renderer as Player's (one copy of the code), its exports, the
    *  warm-up off there and on in Player, and the inspection methods: meshes(), rgbaAt(), layersAt() against livliv.ai's own

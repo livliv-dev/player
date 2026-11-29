@@ -175,7 +175,10 @@
         "breath": { "type": "number", "minimum": 0, "maximum": 10 },
         "gaze": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.2: the share of the iris's travel the eyes use; 1 and above is all of it." },
         "fringe": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.2: how far the bangs stand off the face, their depth times this; 0 lies on the face. Readers draw it at most about twice the usual distance (FORMAT.md §5)." },
-        "parts": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the soft parts' motion (rig.parts), a factor; more than 2 counts as 2; 0 off, the picture as without them." }
+        "parts": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the soft parts' motion (rig.parts), a factor; more than 2 counts as 2; 0 off, the picture as without them." },
+        "parts_ear": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the ears' motion, times parts (the product at most 2); 0 off." },
+        "parts_cheek": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the cheeks' give, times parts (the product at most 2); 0 off." },
+        "parts_mass": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the masses' sway, times parts (the product at most 2); 0 off." }
       },
       "patternProperties": { "^x-": {} },
       "additionalProperties": false
@@ -279,14 +282,50 @@
 
     "part": {
       "type": "object", "required": ["kind", "id"],
-      "description": "A soft part (4.3, FORMAT.md Appendix E): kind ear, or a writer's own kind starting x_, which readers skip.",
+      "description": "A soft part (4.3, FORMAT.md Appendix E): kind ear, cheek or mass, or a writer's own kind starting x_, which readers skip. Ids are unique across the kinds.",
       "properties": {
-        "kind": { "anyOf": [{ "const": "ear" }, { "type": "string", "pattern": "^x_[a-z0-9_]{1,31}$" }] },
+        "kind": { "anyOf": [{ "enum": ["ear", "cheek", "mass"] }, { "type": "string", "pattern": "^x_[a-z0-9_]{1,31}$" }] },
         "id": { "$ref": "#/$defs/id" }
       },
-      "if": { "properties": { "kind": { "const": "ear" } } },
-      "then": { "$ref": "#/$defs/ear" }
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "ear" } } }, "then": { "$ref": "#/$defs/ear" } },
+        { "if": { "properties": { "kind": { "const": "cheek" } } }, "then": { "$ref": "#/$defs/cheek" } },
+        { "if": { "properties": { "kind": { "const": "mass" } } }, "then": { "$ref": "#/$defs/mass" } }
+      ]
     },
+    "partNeeds": { "type": "array", "maxItems": 16, "items": { "type": "string" }, "description": "The fields this part needs a reader to know: a reader that does not know one skips the part (FORMAT.md E.5)." },
+    "partCuts": {
+      "type": "array", "maxItems": 4, "description": "Cuts across an axis, multiplied: along it the weight rises smoothly from 0 at `from` to 1 at `to` (FORMAT.md E.4).",
+      "items": {
+        "type": "object", "required": ["axis", "from", "to"],
+        "properties": { "axis": { "enum": ["x", "y"] }, "from": { "type": "number" }, "to": { "type": "number" } },
+        "additionalProperties": false
+      }
+    },
+    "partPins": {
+      "type": "array", "maxItems": 8, "description": "Lines that keep still, multiplied: the weight is 0 within `near` of the line, 1 past `far` (more than near), smooth between (FORMAT.md E.4).",
+      "items": {
+        "type": "object", "required": ["line", "near", "far"],
+        "properties": {
+          "line": { "type": "array", "minItems": 2, "maxItems": 16, "items": { "$ref": "#/$defs/point" } },
+          "near": { "type": "number", "minimum": 0 }, "far": { "type": "number", "exclusiveMinimum": 0 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "partMask": {
+      "type": "object", "required": ["origin", "step", "size", "data"],
+      "description": "A grid of how much each place may move, multiplied: size[0] x size[1] points (at most 16384) `step` px apart from `origin`, row by row from the top, one byte each (0-255 for 0-1) in standard base64 with = padding; bilinear between points, its edge outside (FORMAT.md E.4).",
+      "properties": {
+        "origin": { "$ref": "#/$defs/point" },
+        "step": { "type": "number", "minimum": 2, "maximum": 64 },
+        "size": { "type": "array", "prefixItems": [{ "type": "integer", "minimum": 1 }, { "type": "integer", "minimum": 1 }], "items": false, "minItems": 2 },
+        "data": { "type": "string", "pattern": "^[A-Za-z0-9+/]*={0,2}$" }
+      },
+      "additionalProperties": false
+    },
+    "partAvoid": { "type": "array", "items": { "enum": ["head", "body", "hair_back", "hair_side", "hair_front", "hair_inner"] }, "uniqueItems": true, "description": "Layer groups this part leaves where they are (FORMAT.md E.4)." },
+    "halves": { "type": "array", "prefixItems": [{ "type": "number", "exclusiveMinimum": 0 }, { "type": "number", "exclusiveMinimum": 0 }], "items": false, "minItems": 2, "description": "Two lengths above 0 (px)." },
 
     "ear": {
       "type": "object", "required": ["kind", "id", "spine", "width"],
@@ -294,6 +333,11 @@
       "properties": {
         "kind": { "const": "ear" },
         "id": { "$ref": "#/$defs/id" },
+        "needs": { "$ref": "#/$defs/partNeeds" },
+        "cuts": { "$ref": "#/$defs/partCuts" },
+        "pins": { "$ref": "#/$defs/partPins" },
+        "mask": { "$ref": "#/$defs/partMask" },
+        "avoid": { "$ref": "#/$defs/partAvoid" },
         "spine": { "type": "array", "minItems": 2, "maxItems": 16, "items": { "$ref": "#/$defs/point" }, "description": "From the root (where the ear meets the head) toward the tip." },
         "width": { "type": "array", "prefixItems": [{ "type": "number", "exclusiveMinimum": 0 }, { "type": "number", "exclusiveMinimum": 0 }], "items": false, "minItems": 2, "description": "Half the band's width across the spine at the root and at the tip (px); all of the ear, its outline too, inside it." },
         "feather": { "type": "number", "minimum": 0, "maximum": 2, "default": 0.35, "description": "The soft edge past the width, a share of width[0]." },
@@ -305,6 +349,68 @@
         "hang": { "type": "number", "minimum": 0, "maximum": 1, "default": 0, "description": "How much it keeps hanging as the head rolls." },
         "twitch": { "type": "number", "minimum": 0, "maximum": 30, "default": 7, "description": "A twitch's peak (degrees, outward); 0 never." },
         "twitch_every": { "type": "array", "prefixItems": [{ "type": "number", "minimum": 1, "maximum": 120 }, { "type": "number", "minimum": 1, "maximum": 120 }], "items": false, "minItems": 2, "default": [5, 10], "description": "Seconds between twitches, drawn evenly from this range (the first not above the second)." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "cheek": {
+      "type": "object", "required": ["kind", "id", "center", "radius"],
+      "description": "A soft part of kind cheek (4.3, FORMAT.md Appendix E.2): an ellipse a pointer presses and pulls, which springs back. A missing number takes the default given here.",
+      "properties": {
+        "kind": { "const": "cheek" },
+        "id": { "$ref": "#/$defs/id" },
+        "needs": { "$ref": "#/$defs/partNeeds" },
+        "cuts": { "$ref": "#/$defs/partCuts" },
+        "pins": { "$ref": "#/$defs/partPins" },
+        "mask": { "$ref": "#/$defs/partMask" },
+        "avoid": { "$ref": "#/$defs/partAvoid" },
+        "center": { "$ref": "#/$defs/point" },
+        "radius": { "$ref": "#/$defs/halves" },
+        "core": { "type": "number", "minimum": 0.05, "maximum": 0.95, "default": 0.4, "description": "The share of the radii at full weight; the weight falls smoothly to 0 at the ellipse." },
+        "hz": { "type": "number", "minimum": 0.5, "maximum": 20, "default": 5, "description": "The spring it comes back on, let go: its frequency." },
+        "damp": { "type": "number", "minimum": 0.05, "maximum": 2, "default": 0.3, "description": "The spring's damping ratio." },
+        "reach": { "type": "number", "exclusiveMinimum": 0, "description": "How far a drag pulls it (px, a soft limit); missing, 0.16 x radius[0]." },
+        "inward": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.4, "description": "The share of reach it may be pushed toward the face's middle." },
+        "press": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.45, "description": "A press's dent: its depth." },
+        "squish": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.5, "description": "How far a press pushes the whole of it in, a share of reach." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "mass": {
+      "type": "object", "required": ["kind", "id", "lobes", "max"],
+      "description": "A soft part of kind mass (4.3, FORMAT.md Appendix E.3): one or two lobes, each moving whole as the body moves, the give in a band round them. Lengths are model px. A missing number takes the default given here; head, breath and talk are 0 when missing, at most a share of the canvas's longer side.",
+      "properties": {
+        "kind": { "const": "mass" },
+        "id": { "$ref": "#/$defs/id" },
+        "needs": { "$ref": "#/$defs/partNeeds" },
+        "cuts": { "$ref": "#/$defs/partCuts" },
+        "pins": { "$ref": "#/$defs/partPins" },
+        "mask": { "$ref": "#/$defs/partMask" },
+        "avoid": { "$ref": "#/$defs/partAvoid" },
+        "lobes": {
+          "type": "array", "minItems": 1, "maxItems": 2, "description": "Each lobe at full weight; two are taken left first (by center[0]), the second on the pair's spring.",
+          "items": { "type": "object", "required": ["center", "radius"], "properties": { "center": { "$ref": "#/$defs/point" }, "radius": { "$ref": "#/$defs/halves" } }, "additionalProperties": false }
+        },
+        "band": { "type": "array", "prefixItems": [{ "type": "number", "minimum": 0.2, "maximum": 3 }, { "type": "number", "minimum": 0.2, "maximum": 3 }, { "type": "number", "minimum": 0.2, "maximum": 3 }], "items": false, "minItems": 3, "default": [1.2, 0.9, 0.9], "description": "The band past a lobe up, to the sides and down, in its radii: the weight falls smoothly to 0 across it." },
+        "hz": { "type": "number", "minimum": 0.5, "maximum": 6, "default": 2, "description": "The first lobe's spring: its frequency." },
+        "damp": { "type": "number", "minimum": 0.05, "maximum": 1.5, "default": 0.3, "description": "The springs' damping ratio." },
+        "pair": {
+          "type": "object", "description": "The second lobe: its spring's frequency, a share of the first's, under the same forces; its travel shown as max tanh(gain x / max).",
+          "properties": { "hz": { "type": "number", "minimum": 0.7, "maximum": 1, "default": 0.92 }, "gain": { "type": "number", "minimum": 0.5, "maximum": 1, "default": 0.9 } },
+          "additionalProperties": false
+        },
+        "swing": { "type": "number", "minimum": 0, "maximum": 0.5, "default": 0.12, "description": "How much more the lower part of a lobe travels than its top." },
+        "squash": { "type": "number", "minimum": 0, "maximum": 0.5, "default": 0.15, "description": "How much it narrows as it drops and widens as it lifts." },
+        "drive": { "type": "number", "minimum": 0, "maximum": 3, "default": 0.5, "description": "How far the body's acceleration at it throws it." },
+        "side": { "type": "number", "minimum": 0, "maximum": 1.5, "default": 1, "description": "The share of that sideways." },
+        "lag": { "type": "number", "minimum": 0, "maximum": 0.3, "default": 0.05, "description": "How far it trails the body (s)." },
+        "head": { "type": "array", "prefixItems": [{ "type": "number", "minimum": 0 }, { "type": "number", "minimum": 0 }, { "type": "number", "minimum": 0 }], "items": false, "minItems": 3, "description": "The head's turn, nod and roll taken as the body's motion at it (px a degree), each at most a fiftieth of the canvas's longer side." },
+        "breath": { "type": "number", "minimum": 0, "description": "How far it rises at a full breath (px), at most a fiftieth of the canvas's longer side." },
+        "talk": { "type": "number", "minimum": 0, "description": "A push down as the mouth opens (px per opening a second), at most half the canvas's longer side." },
+        "max": { "type": "number", "exclusiveMinimum": 0, "description": "The most it moves (px, a soft limit: shown as max tanh(x / max))." }
       },
       "patternProperties": { "^x-": {} },
       "additionalProperties": false

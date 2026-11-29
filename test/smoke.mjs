@@ -312,9 +312,36 @@ try {
     const r = await page.evaluate((a) => window.runParts(a), id)
     const listed = (l) => JSON.stringify(l)
     const ok = r.off.every((runs) => runs.every((n) => n === 0)) && r.moves.some((n) => n > 0)
-      && listed(r.parts[0]) === listed([{ id: 'ear_L', kind: 'ear' }, { id: 'ear_R', kind: 'ear' }]) && listed(r.parts[1]) === '[]' && listed(r.parts[2]) === '[]'
+      && listed(r.parts[0]) === listed([{ id: 'ear_L', kind: 'ear' }, { id: 'ear_R', kind: 'ear' }]) && [1, 2, 3].every((k) => listed(r.parts[k]) === '[]')
     if (!ok) failed++
-    console.log(`${ok ? 'ok  ' : 'FAIL'} soft parts (${id}): ${r.moves.join('/')} px move with two ears; tuning.parts 0 in the file, setTuning({ parts: 0 }) and an unknown kind differ from none by ${r.off.map((x) => x.join('/')).join(', ')} px; a frame ${r.ms[0]} ms, with the ears ${r.ms[1]} ms${ok ? '' : `: ${JSON.stringify(r.parts)}`}`)
+    console.log(`${ok ? 'ok  ' : 'FAIL'} soft parts (${id}): ${r.moves.join('/')} px move with two ears; tuning.parts 0 in the file, setTuning({ parts: 0 }), an unknown kind, ears that need an unknown field and ears that avoid every group differ from none by ${r.off.map((x) => x.join('/')).join(', ')} px; a frame ${r.ms[0]} ms, with the ears ${r.ms[1]} ms${ok ? '' : `: ${JSON.stringify(r.parts)}`}`)
+  }
+  for (const id of new Set([ids.find((i) => i === 'k01') ?? ids[0], ids.find((i) => i === 'd03ft') ?? kfId])) {
+    const r = await page.evaluate((a) => window.runPartsShift(a), id)
+    const listed = (l) => JSON.stringify(l)
+    const ok = r.off.every((runs) => runs.every((n) => n === 0)) && r.moves.some((n) => n > 0)
+      && listed(r.parts[0]) === listed([{ id: 'bag', kind: 'mass' }, { id: 'cheek_L', kind: 'cheek' }, { id: 'cheek_R', kind: 'cheek' }])
+      && listed(r.parts[1]) === listed([{ id: 'cheek_L', kind: 'cheek' }, { id: 'cheek_R', kind: 'cheek' }])
+    if (!ok) failed++
+    console.log(`${ok ? 'ok  ' : 'FAIL'} soft parts that shift (${id}): ${r.moves.join('/')} px move with a two-lobe mass and two cheeks; the mass at parts_mass 0 in the file, setTuning({ partsMass: 0 }), all at parts 0, and only the cheeks, never touched, differ from none by ${r.off.map((x) => x.join('/')).join(', ')} px${ok ? '' : `: ${JSON.stringify(r.parts)}`}`)
+  }
+  {
+    const id = ids.find((i) => i === 'k01') ?? ids[0]
+    const r = await page.evaluate((a) => window.runPartsTouch(a), id)
+    // shots every 1/3 s: held 0.25-1.25 s (shots 0-2 moved), sprung back and the reaction gone by 4 s (the last ones as none)
+    const ok = r.on.slice(0, 3).every((n) => n > 0) && r.on.slice(-3).every((n) => n === 0) && JSON.stringify(r.taken) === '[true,true,false,false,false]'
+      && r.off.every((runs) => runs.every((n) => n === 0)) && r.shy.slice(1, 5).every((n) => n > 0) && r.shy.slice(-2).every((n) => n === 0)
+      && r.drag.slice(0, 3).every((n) => n > 0) && r.drag.slice(-5).every((n) => n === 0)
+      && r.cut[1] > 0 && r.cut.slice(2).every((n) => n === 0) && r.smileWins.every((n) => n === 0) && r.smileReacts.slice(1).some((n) => n > 0)
+    if (!ok) failed++
+    console.log(`${ok ? 'ok  ' : 'FAIL'} a pointer on the cheeks (${id}): pressed, dragged and let go ${r.on.join('/')} px from none (taken, held, after: ${r.taken.slice(0, 3).join('/')}); without the reaction ${r.drag.join('/')} px; a press above the head (${r.taken[3]}), at partsCheek 0 (${r.taken[4]}) and held without the reaction or a dent differ by ${r.off.map((x) => x.join('/')).join(', ')} px; the reaction alone ${r.shy.join('/')} px; partsCheek 0 while held ${r.cut.join('/')} px; held under a smile the page shows ${r.smileWins.join('/')} px; the smile as the reaction ${r.smileReacts.join('/')} px`)
+  }
+  {
+    const id = ids.find((i) => i === 'k01') ?? ids[0]
+    const r = await page.evaluate((a) => window.runPartsSeed(a), id)
+    const ok = r.same.every((n) => n === 0) && r.other.some((n) => n > 0) && r.moved.some((n) => n > 0)
+    if (!ok) failed++
+    console.log(`${ok ? 'ok  ' : 'FAIL'} partsSeed (${id}): twitching ears loaded twice with seed 7 differ by ${r.same.join('/')} px; with seed 8 by ${r.other.join('/')} px`)
   }
   {
     const id = ids.find((i) => i === 'k01') ?? ids[0]
@@ -327,8 +354,9 @@ try {
     const id = ids.find((i) => i === 'k01') ?? ids[0]
     const r = await page.evaluate((a) => window.runPartsHostile(a), id)
     const ok = !r.hostile.error && r.hostile.parts >= 1 && r.hostile.parts <= 8 && r.hostile.ms < r.plain.ms + 1500
+      && !r.every.error && r.every.parts >= 1 && r.every.parts <= 12 && r.every.ms < r.plain.ms + 2500 && r.every.frame < r.plain.frame + 30
     if (!ok) failed++
-    console.log(`${ok ? 'ok  ' : 'FAIL'} hostile soft parts (${id}): loads in ${r.hostile.ms} ms (${r.plain.ms} ms without), plays ${r.hostile.parts} of 8 canvas-wide ears, a frame ${r.hostile.frame} ms (${r.plain.frame} ms without)${r.hostile.error ? `: ${r.hostile.error}` : ''}`)
+    console.log(`${ok ? 'ok  ' : 'FAIL'} hostile soft parts (${id}): loads in ${r.hostile.ms} ms (${r.plain.ms} ms without), plays ${r.hostile.parts} of 8 canvas-wide ears, a frame ${r.hostile.frame} ms (${r.plain.frame} ms without); every kind at its limits (masks, pins, cuts) loads in ${r.every.ms} ms, plays ${r.every.parts}, a frame ${r.every.frame} ms${r.hostile.error || r.every.error ? `: ${r.hostile.error ?? ''} ${r.every.error ?? ''}` : ''}`)
   }
 
   // the blink hand-over's switch on Player (see runBlinkSwitch)

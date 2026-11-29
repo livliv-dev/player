@@ -80,11 +80,11 @@ describe('idle motion', () => {
 describe('the players\' idle (attend: follows the pointer with the eyes and the face)', () => {
   // a face in the upper middle of a 400 x 500 canvas, as pointAt reads a drawn puppet
   const seen = { model: { anchors: { head: { cx: 0, cy: -0.4, rx: 0.3, ry: 0.3 } } }, lastView: [1, 1, 0, 0, 2, 2] } as unknown as Seen
-  const run = (idle: Idle, secs: number, each: (t: number) => void = () => {}) => {
+  const run = (idle: Idle, secs: number, each: (t: number) => void = () => {}, hold = (_t: number) => false) => {
     const P = defaultParams(), seenP: Params[] = []
     for (let i = 0; i < secs * 60; i++) {
       each(i / 60)
-      idle.apply(P, i / 60, 1 / 60, { busy: false, tracked: false, faceFree: true })
+      idle.apply(P, i / 60, 1 / 60, { busy: false, tracked: false, faceFree: true, hold: hold(i / 60) })
       idle.shown(P)
       assert.equal(outOfRange(P), null)
       seenP.push({ ...P })
@@ -105,6 +105,16 @@ describe('the players\' idle (attend: follows the pointer with the eyes and the 
     const idle = new Idle()
     const frames = run(idle, 5, () => idle.pointer(seen, 380, 140, 400, 500, true))
     assert.ok(Math.abs(frames[frames.length - 1].eyeBallX) < 0.3)
+  })
+
+  it('while a pointer holds a soft part, the pointer is not followed: the look stays where it went down', () => {
+    // on the right; held there from 1.5 s, the pointer going to the far left from 1.6 s
+    const go = (idle: Idle) => (t: number) => idle.pointer(seen, 200 + (t < 1.6 ? 1 : -1) * (150 + 10 * Math.sin(t * 6)), 140, 400, 500, true)
+    const held = new Idle(), free = new Idle()
+    const a = run(held, 2.5, go(held), (t) => t >= 1.5), b = run(free, 2.5, go(free))
+    assert.ok(a.at(-1)!.eyeBallX > 0.2, `held: eyes ${a.at(-1)!.eyeBallX}`)
+    assert.ok(b.at(-1)!.eyeBallX < -0.2, `free: eyes ${b.at(-1)!.eyeBallX}`)
+    assert.equal(held.lv.hold, true)
   })
 
   it('lookAt holds the attention, whatever the pointer does; null lets go', () => {

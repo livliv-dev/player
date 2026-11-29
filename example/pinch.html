@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LivLiv Player: soft cheeks</title>
+<style>html, body { margin: 0; height: 100%; background: #20222b } canvas { position: relative; display: block; width: 100%; height: 100%; touch-action: none }
+#top { position: fixed; z-index: 1; left: 16px; right: 16px; top: 12px; margin: 0; color: #eef; font: 14px system-ui, sans-serif; text-align: center; pointer-events: none }
+#pick { display: inline-flex; gap: 6px; margin-bottom: 6px; pointer-events: auto }
+#pick button { font: inherit; padding: 4px 12px; border-radius: 14px; border: 1px solid #556; background: transparent; color: #eef; cursor: pointer }
+#pick button[aria-pressed="true"] { background: #6a4fe6; border-color: #6a4fe6 }
+#note { margin: 0 }
+#credit { margin: 4px 0 0; font-size: 12px; color: #bbc; pointer-events: auto }</style>
+<canvas id="stage"></canvas>
+<div id="top">
+  <div id="pick"><button data-c="nana">Nana</button><button data-c="kujira">Kujira</button></div>
+  <p id="note">Loading…</p>
+  <p id="credit" hidden>Kujira: &#19978;&#21892;&#26080;&#24418;, ZipZipPipe (<a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" style="color:inherit">CC BY-NC-SA 4.0</a>); model by LivLiv</p>
+</div>
+<script type="module">
+  import { Player } from '../dist/index.js'
+  import { watchContext } from './loading.js'
+
+  // Two featured characters with soft cheeks (format 4.3, rig.parts). Kujira's are in her model; Nana's model is as it
+  // is, the two cheek entries from pinch-nana.json added to it and loaded from memory
+  const note = document.getElementById('note'), canvas = document.getElementById('stage'), credit = document.getElementById('credit')
+  if (!Player.isSupported()) { note.textContent = 'This browser has no WebGL2'; throw new Error('no WebGL2') }
+  const player = new Player(canvas)
+  watchContext(player)
+  Object.assign(player.view, { head: true, zoom: 1.7 })  // the face large enough to press
+
+  const get = (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(`${u}: ${r.status}`); return r })
+  async function nana() {
+    const base = new URL('../characters/d03/', import.meta.url)
+    const [model, { parts }] = await Promise.all([get(new URL('model.json', base)).then((r) => r.json()), get(new URL('pinch-nana.json', import.meta.url)).then((r) => r.json())])
+    model.rig = { ...model.rig, parts }
+    const files = new Map([['model.json', new Blob([JSON.stringify(model)], { type: 'application/json' })]])
+    const textures = [...new Set(JSON.stringify(model).match(/textures\/[\w./-]+/g))]
+    await Promise.all(textures.map(async (t) => files.set(t, await get(new URL(t, base)).then((r) => r.blob()))))
+    return files
+  }
+  const sources = { nana, kujira: async () => new URL('../characters/p01/', import.meta.url).href }
+
+  let held = null, showing = null
+  async function show(c) {
+    if (!sources[c] || c === showing) return
+    showing = c
+    if (held !== null) { player.touch('cancel', 0, 0); held = null }
+    for (const b of document.querySelectorAll('#pick button')) b.setAttribute('aria-pressed', String(b.dataset.c === c))
+    credit.hidden = c !== 'kujira'
+    note.textContent = 'Loading…'
+    try {
+      await player.load(await sources[c]())
+    } catch (e) { note.textContent = e.message; throw e }
+    if (showing === c) note.textContent = 'Tap a cheek to poke it. Press and drag to pull it; let go and it springs back.'
+  }
+  for (const b of document.querySelectorAll('#pick button')) b.addEventListener('click', () => show(b.dataset.c))
+  await show(new URLSearchParams(location.search).get('c') === 'kujira' ? 'kujira' : 'nana')
+
+  // the pointer on a cheek: taken, the gesture is the cheek's until it lets go; not taken, nothing happens
+  const at = (e) => player.canvasToModel(e.offsetX, e.offsetY)
+  canvas.addEventListener('pointerdown', (e) => {
+    if (held !== null) { player.touch('cancel', ...at(e)); held = null; return }  // a second finger: let go
+    if (player.touch('down', ...at(e))) { held = e.pointerId; canvas.setPointerCapture(e.pointerId); e.preventDefault() }
+  })
+  canvas.addEventListener('pointermove', (e) => { if (e.pointerId === held) player.touch('move', ...at(e)) })
+  for (const [type, phase] of [['pointerup', 'up'], ['pointercancel', 'cancel']]) {
+    canvas.addEventListener(type, (e) => { if (e.pointerId === held) { player.touch(phase, ...at(e)); held = null } })
+  }
+</script>
+</html>

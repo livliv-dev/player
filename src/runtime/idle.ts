@@ -143,6 +143,7 @@ const ATTEND = {
  *  centre in face radii, and whether it is on the stage. A player calls it on every pointer move (on: false when it
  *  leaves) */
 export function pointAt(lv: LivelyIdle, p: Puppet, x: number, y: number, w: number, h: number, on: boolean) {
+  if (lv.hold || p.touching) return  // a pointer holding a soft part: the look stays where it went down
   const hd = p.model?.anchors.head, [sx, sy, ox, oy, vw] = p.lastView
   const drawn = !!hd && vw > 1  // rendered once: lastView maps the model to the canvas (as pick() reads it)
   const fx = drawn ? (hd.cx * sx + ox + 1) / 2 : 0.5, fy = drawn ? (hd.cy * sy + oy + 1) / 2 : 0.3
@@ -159,6 +160,9 @@ export class LivelyIdle {
   nextSaccade = 1; gaze = { x: 0, y: 0 }
   /** set by the caller while the character talks or plays an action: no idle move starts then, and one playing fades */
   busy = false
+  /** set by the caller while a pointer holds a soft part (Puppet.touching): as busy, and pointAt leaves the pointer
+   *  where it was, so the character keeps looking where the press went down */
+  hold = false
   /** how much the idle moves move (0 turns them off) */
   moves = 1
   style: IdleStyle = { ...IDLE_STYLE }
@@ -222,7 +226,7 @@ export class LivelyIdle {
     if (A) this.attend(t, dt)
     // the move: started now and then while idle, faded out (0.4 s) when the character starts talking, or (attend) when
     // the pointer holds its attention: it is looking at it
-    const quiet = this.busy || (A && this.att.engaged)
+    const quiet = this.busy || this.hold || (A && this.att.engaged)
     if (this.move) {
       this.move.t += dt
       if (quiet) this.move.fade = Math.max(0, this.move.fade - dt / 0.4)
@@ -364,7 +368,7 @@ export class LivelyIdle {
     }
     // resting on the face 1.2 s: a smile the first time, then now and then (style.smile), at most every 25 s
     const sm = this.style.smile ?? 0
-    if (onFace && t - a.moved > 1.2 && sm > 0 && this.faceFree && !this.busy && t - a.smiled > 25 && t > a.smile + 1.6) {
+    if (onFace && t - a.moved > 1.2 && sm > 0 && this.faceFree && !this.busy && !this.hold && t - a.smiled > 25 && t > a.smile + 1.6) {
       if (a.smiled < 0 || Math.random() < sm) a.smile = t
       a.smiled = t  // (a draw that does not smile waits as long as one that does)
     }

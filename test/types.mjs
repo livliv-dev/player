@@ -22,7 +22,8 @@ import { createSpeech, startLipSync, type ClipHooks, type LipSync } from '${name
 import { BODY_LIMIT, BodyPlayer, LivLivError as FromBody, type Body } from '${name}/body'
 import { PngBody } from '${name}/png'
 import { VrmBody } from '${name}/vrm'
-import { Puppet, LIMITS, V, keyformsFit, readModel, readParts, LivelyIdle, IDLE_STYLE, FaceTracker, VoiceMeter, SpeechPlayer, TalkMotion, ActionPlayer, brand, type MeshView, type LayerHit, type Fit as RuntimeFit, type EarDef, type Ear } from '${name}/runtime'
+import * as runtimeEntry from '${name}/runtime'
+import { Puppet, LIMITS, V, keyformsFit, readModel, readParts, LivelyIdle, IDLE_STYLE, FaceTracker, VoiceMeter, SpeechPlayer, TalkMotion, ActionPlayer, brand, type MeshView, type LayerHit, type Fit as RuntimeFit, type EarDef, type Ear, type Part } from '${name}/runtime'
 declare const canvas: HTMLCanvasElement
 const player = new Player(canvas, { parameterProfile: {} })
 player.parameterProfile = { angleX: { input: [-20, 20], output: [-30, 30], curve: 1, smoothing: .2 } }
@@ -104,7 +105,16 @@ void [feel, blinkRate, tuned]
 // soft parts: what the model has, and their motion as a feel setting
 const parts: { id: string; kind: string }[] | undefined = player.model?.parts
 if (player.model?.parts?.length) player.setTuning({ parts: 0 })
-void parts
+player.setTuning({ partsEar: 1, partsCheek: 0.5, partsMass: 0 })
+player.partsSeed = 3; player.partsSeed = null
+new Player(document.createElement('canvas'), { partsSeed: 11 })
+const taken: boolean = player.touch('down', 10, 20)
+if (player.touching) player.touch('cancel', 0, 0)
+player.touchReaction = { expression: 'shy', weight: 0.8, tap: 1.2 }
+player.touchReaction = null
+// @ts-expect-error a pointer goes down, moves, goes up or is cancelled
+player.touch('press', 1, 2)
+void [parts, taken]
 // @ts-expect-error a copy to read: change them with setTuning
 player.tuning.turn = 2
 // @ts-expect-error only the feel settings
@@ -118,10 +128,21 @@ const hit: LayerHit | undefined = puppet.layersAt(1, 2, { solid: 3 }).layers[0]
 const rgba: [number, number, number, number] | null = puppet.rgbaAt('face', 1, 2)
 puppet.prewarm = true; puppet.retune()
 const fit: RuntimeFit = 'whole'
-const ears: Ear[] = readParts({ canvas: [1024, 1024], rig: { parts: [{ kind: 'ear', id: 'ear_L', spine: [[330, 300], [210, 40]], width: [120, 45] } satisfies EarDef] } })
-const played: { id: string; kind: string }[] = puppet.softParts
+const read: Part[] = readParts({ canvas: [1024, 1024], rig: { parts: [{ kind: 'ear', id: 'ear_L', spine: [[330, 300], [210, 40]], width: [120, 45] } satisfies EarDef] } })
+const ears: Ear[] = read.filter((p): p is Ear => p.kind === 'ear')
+const played: { id: string; kind: string }[] = puppet.parts
+puppet.partsSeed = 7
 puppet.tuning.parts = 0.5
-void [ears, played]
+// the advanced entry's soft parts: readParts, partsGain, PART_KINDS and the types, nothing more
+const kinds: readonly string[] = runtimeEntry.PART_KINDS
+// @ts-expect-error each kind's strength is the renderer's own working
+void runtimeEntry.partsGains
+// @ts-expect-error the defaults are the schema's to give
+void runtimeEntry.EAR
+void kinds
+const held: boolean = puppet.touch('down', 1, 2) && puppet.touching
+const at: [number, number] | null = puppet.touchAt
+void [ears, played, held, at]
 // @ts-expect-error the soft parts' motion is the renderer's own
 void puppet.soft
 void [views, hit, rgba, fit, LIMITS.layers, V, keyformsFit, readModel, new LivelyIdle(), IDLE_STYLE, FaceTracker, VoiceMeter, SpeechPlayer, TalkMotion, ActionPlayer, brand.drawWatermark]

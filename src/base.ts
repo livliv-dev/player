@@ -37,6 +37,9 @@ export interface PlayerOptions {
   renderWhenHidden?: boolean
   /** the language expression names are picked in (`expressions[].label`; a BCP 47 tag, default the browser's) */
   lang?: string
+  /** LivLiv models: a seed for the soft parts' twitches, so every load twitches at the same moments (tests, recordings);
+   *  missing or null, they come at random. The idle motion's own randomness is not this */
+  partsSeed?: number | null
 }
 
 /** what the canvas shows of a full-body character: 'frame' its head and chest, as a half-body character fills the
@@ -186,7 +189,7 @@ const finite = (v: unknown, fallback: number) => (typeof v === 'number' && Numbe
  *  @internal */
 export const defaultFeel = (): Tuning => ({ turn: 1, nod: 1, hair: 1, blink: 1, expr: 1, mouth: 1, breath: 1, gaze: 1 })
 /** every feel setting's name (Tuning's keys) */
-const FEEL_KEYS: readonly string[] = ['turn', 'nod', 'hair', 'hairFront', 'hairBack', 'hairSway', 'hairRest', 'blink', 'expr', 'mouth', 'breath', 'gaze', 'fringe', 'parts']
+const FEEL_KEYS: readonly string[] = ['turn', 'nod', 'hair', 'hairFront', 'hairBack', 'hairSway', 'hairRest', 'blink', 'expr', 'mouth', 'breath', 'gaze', 'fringe', 'parts', 'partsEar', 'partsCheek', 'partsMass']
 const FITS: readonly Fit[] = ['frame', 'whole', 'knee']
 /** the deepest a recorded pose may crouch or dip a full-body character (a share of its frame's height): live ones reach
  *  about 0.07, and a whole frame's height would fold the legs past the feet */
@@ -228,6 +231,11 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   /** the character's own feel settings, as it was loaded with them: what a setting set back to undefined returns to
    *  @internal */
   protected abstract get ownFeel(): Partial<Tuning>
+  /** whether a pointer holds a soft part of the character (the idle motion keeps still meanwhile) */
+  protected get holding(): boolean { return false }
+  /** each frame: whether the page shows the smile as an expression of its own (setExpression), over which a renderer's
+   *  touch reaction does not show */
+  protected chosen(_smile: boolean): void {}
   /** how long the idle motion holds each blink shut (s): a Player's follows its puppet's blink hand-over; 0: as before
    *  @internal */
   protected get blinkHold() { return 0 }
@@ -595,7 +603,7 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
     }
     else if (!this.idle) this.idleGap = true
     if (this.idle) {
-      this.idler.apply(P, t, dt, { busy: A.busy || this.was.mouth > 0.05, tracked: this.was.tracked,
+      this.idler.apply(P, t, dt, { busy: A.busy || this.was.mouth > 0.05, tracked: this.was.tracked, hold: this.holding,
         faceFree: !this.smile && !Object.values(E).some((v) => v > 0.02) })
     }
     Object.assign(f, { dt, time: t, tracked: false, talk: 0, grounded: this.grounded })
@@ -607,6 +615,7 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
     const body = Number.isFinite(this.bodyMotion) ? clamp(this.bodyMotion, 0, 1) : 1
     P.bodyX *= body; P.bodyZ *= body
     if (this.smile) P.smile = Math.max(P.smile, this.smile)
+    this.chosen(this.smile > 0.02)
     if (A.awayW) for (const [k, v] of Object.entries(A.awayPose(t)) as [keyof Params, number][]) P[k] += (v - P[k]) * A.awayW
     inRange(P)
     Object.assign(P, this.parameterFilter.apply(P, dt))

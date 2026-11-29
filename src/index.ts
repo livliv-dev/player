@@ -44,9 +44,9 @@ export interface ModelInfo {
   watermark: string | null
   /** v4 packages: who made it (author), the terms it comes under (license), what wrote it and when; null before v4 */
   meta: ModelMeta | null
-  /** the soft parts this player plays (the model's `rig.parts`, format 4.3: an upright animal ear the first kind), empty
-   *  when none; `tuning.parts` scales their motion. Players before 0.7 do not set it, so a page that runs on several
-   *  versions can ask it before offering that setting */
+  /** the soft parts this player plays (the model's `rig.parts`, format 4.3: ears, cheeks, masses), empty when none;
+   *  `tuning.parts` scales their motion, and partsEar, partsCheek, partsMass each kind's. Players up to 0.6.1 do not set
+   *  it, so a page that runs on several versions can ask it before offering those settings */
   parts?: { id: string; kind: string }[]
 }
 
@@ -84,9 +84,14 @@ export class Player extends PlayerBase<ModelInfo> {
     super(canvas, puppet.params, options)
     this.puppet = puppet
     this.puppet.maxDpr = options.maxPixelRatio ?? 2
+    this.partsSeed = options.partsSeed ?? null
     this.puppet.prewarm = true  // the first blink, glance or expression after a load doesn't wait on its pictures
     this.mark = new Mark(this.puppet.gl)
   }
+
+  /** see PlayerOptions.partsSeed: a change takes effect at the next load */
+  get partsSeed(): number | null { return this.puppet.partsSeed }
+  set partsSeed(v: number | null) { this.puppet.partsSeed = typeof v === 'number' && Number.isFinite(v) ? v : null }
 
   /** see PlayerOptions.maxPixelRatio */
   get maxPixelRatio() { return this.puppet.maxDpr }
@@ -119,6 +124,10 @@ export class Player extends PlayerBase<ModelInfo> {
   protected retuned(keys: string[]) { if (keys.some((k) => k === 'turn' || k === 'nod' || k === 'fringe' || k === 'hairRest')) this.retunePending = true }
   /** @internal */
   protected seen() { return this.puppet }
+  /** @internal */
+  protected get holding() { return this.puppet.touching }
+  /** @internal */
+  protected chosen(smile: boolean) { this.puppet.smileChosen = smile }
 
   /** A point on the canvas (CSS px from its top left) in the model's own px, as the last frame drew it */
   canvasToModel(x: number, y: number): [number, number] { return this.puppet.canvasToModel(x, y) }
@@ -126,6 +135,21 @@ export class Player extends PlayerBase<ModelInfo> {
   /** A flick at a point in the model's px (canvasToModel): the swinging pieces passing near it are thrown, the nearest
    *  joint hardest (a tap on a twin tail). Returns how many it moved: none on a model without any */
   poke(x: number, y: number, strength = 1): number { return this.puppet.poke(x, y, strength) }
+
+  /** A pointer on a soft part of the character that takes one: a cheek, which a press dents, a drag pulls a little way
+   *  and letting go springs back, at a point in the model's px (canvasToModel), as poke takes it. 'down' returns whether
+   *  a cheek took the pointer: keep the gesture from your other uses of it then; not taken, it is yours (a poke, say).
+   *  'move', 'up' and 'cancel' (the system took the pointer: a second finger, the page hidden) return whether one was
+   *  held. While one is held the idle motion keeps still, the character looks where the press went down, and the touch
+   *  reaction shows (touchReaction). Players up to 0.6.1 have no touch: ask `typeof player.touch === 'function'` */
+  touch(phase: 'down' | 'move' | 'up' | 'cancel', x: number, y: number): boolean { return this.puppet.touch(phase, x, y) }
+  /** whether a pointer holds a soft part of the character (touch) */
+  get touching(): boolean { return this.puppet.touching }
+  /** What a cheek held shows: an expression of the model's (by id; 'shy' also finds a model's own expression labelled as
+   *  the standard shy one) at a weight, from the press until `tap` seconds after the pointer lets go. Default
+   *  { expression: 'shy', weight: 0.8, tap: 1.2 }; null: none. It does not show while you show another expression */
+  get touchReaction(): { expression: string; weight: number; tap: number } | null { return this.puppet.touchReaction }
+  set touchReaction(r: { expression: string; weight: number; tap: number } | null) { this.puppet.touchReaction = r }
 
   /** Loads a model (see ModelSource) and shows it in place of the one before. A load that fails keeps it; a new load
    *  replaces one still running, which rejects with an AbortError (see LoadOptions) */
@@ -167,7 +191,7 @@ export class Player extends PlayerBase<ModelInfo> {
         const all = labels || { [langOf(label)]: label }
         return { id, label: pickLabel(all, this.lang, id), labels: all }
       }),
-      watermark: m.watermark ?? null, meta: m.meta ?? null, parts: p.softParts,
+      watermark: m.watermark ?? null, meta: m.meta ?? null, parts: p.parts,
     }
     // v4 says which mark it is; before it the text "LivLiv" meant the logo
     const kind = m.meta ? m.meta.watermark?.kind ?? 'none' : m.watermark === 'LivLiv' ? 'livliv' : m.watermark ? 'text' : 'none'

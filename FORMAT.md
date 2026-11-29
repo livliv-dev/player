@@ -141,7 +141,8 @@ Paths are relative to `model.json`, use `/`, and contain no `..`, scheme or driv
 | `expr`, `mouth` | how readily face tracking reads a smile; how far face tracking and live lip sync open the mouth |
 | `gaze` (4.2) | the share of the iris's travel the eyes use; 1 and above is all of it |
 | `fringe` (4.2) | how far the bangs stand off the face: the depth of each `hair_front` layer times this (0 lies on the face). A reader draws a layer of depth `d` at most `max(d, 0.3)` deep |
-| `parts` (4.3) | how far the soft parts move (`rig.parts`, Appendix E): their swing and their twitches; more than 2 counts as 2; 0 turns them off, and the picture is as without them |
+| `parts` (4.3) | how far the soft parts move (`rig.parts`, Appendix E); more than 2 counts as 2; 0 turns them off, and the picture is as without them |
+| `parts_ear`, `parts_cheek`, `parts_mass` (4.3) | each kind's on top of `parts`: the ears' swing and twitches, the cheeks' give, the masses' sway. A kind moves `parts` times its own, at most 2; 0 turns that kind off |
 
 `anchors` (all in canvas pixels):
 
@@ -249,15 +250,16 @@ What readers do:
 1. Read `format: "livliv-model"` up to the newest `version` they know; refuse a newer one, saying so ("update the
    player"). `format: "livemaker-puppet"` (or no `format`) is the previous format, [read as it is](FORMAT-v3.md).
 2. Refuse a model whose `requires` names a feature they do not have, naming it. Ignore fields they do not know, and
-   skip a soft part of a kind they do not know (Appendix E).
+   skip a soft part of a kind they do not know, or that needs a field they do not know (Appendix E).
 3. Use defaults for missing optional fields; draw an unknown `role` as a plain layer; refuse an unknown `group`.
 4. Refuse a model whose layer image is missing; warn and play on when an optional file is missing.
 5. Hold packages to limits before decoding. The reference player's: `model.json` 4 MB; canvas 8192 px a side; 512
    layers; 2048 ZIP entries and 256 MB uncompressed; `keyforms.json` 32 MB; no entry with `..`, an absolute path or
    encryption; and what the meshes would cost, from the boxes alone: 2 097 152 vertices on a lattice of `rig.lattice`
    px, or `max(6, round(max(width, height) / 128))` without it, 1 048 576 of them times the chains bending them, a chain
-   named once per layer; `rig.parts`: 32 entries, 8 ears, 16 points a spine, and the parts' fields weighed at load for
-   at most 262 144 lattice points (Appendix E).
+   named once per layer; `rig.parts`: 32 entries, 8 ears, 4 cheeks, 2 masses, 16 points a spine or a pin's line, 4
+   cuts and 8 pins a part, masks of 16 384 points and 65 536 bytes in all, and the parts' fields weighed at load for at
+   most 262 144 lattice points (Appendix E).
 6. Treat everything in the package as data: there is nothing to run and no URL to fetch, and every string (names,
    labels, credits) is shown as plain text.
 7. Draw the watermark the package asks for (§3).
@@ -284,9 +286,10 @@ Changes:
   lists the feature.
 - **4.2**: optional `tuning.gaze` and `tuning.fringe` (§5), which LivLiv Player 0.5 already read, and
   `tuning.hair_sway` and `tuning.hair_rest` (from Player 0.6). A reader without them plays the defaults.
-- **4.3**: soft parts, `rig.parts` (Appendix E), the first kind an upright animal ear, and `tuning.parts` (§5). LivLiv
-  Player reads them from 0.7; earlier readers ignore them and draw the same picture, with the ears still. Not a
-  feature in `requires`.
+- **4.3**: soft parts, `rig.parts` (Appendix E): an upright animal ear, a cheek a pointer presses and pulls, and a soft
+  mass that sways with the body, with the blocks they share (cuts, pins, a mask, layer groups left still) and `needs`;
+  and `tuning.parts` (§5). LivLiv Player reads them after 0.6.1 (unreleased); earlier readers ignore them and draw the same picture,
+  with the parts still. Not a feature in `requires`.
 
 ## Appendix A: standard expression ids (4.0)
 
@@ -368,14 +371,18 @@ Every entry has:
 
 | field | | |
 |---|---|---|
-| `kind` | required | what it is: `ear` (below), or a writer's own kind starting `x_` |
-| `id` | required | unique among the parts; an id as a layer's (`ear_L`, `ear_R`: L is the image's left) |
+| `kind` | required | what it is: `ear` (E.1), `cheek` (E.2), `mass` (E.3), or a writer's own kind starting `x_` |
+| `id` | required | unique among the parts, whatever their kind; an id as a layer's (`ear_L`, `cheek_R`: L and R are the image's left and right) |
+| `needs` | | the fields the entry needs a reader to know (E.5) |
+| `cuts`, `pins`, `mask`, `avoid` | | the shared blocks (E.4): any kind may carry them |
 | `x-*` | | the writer's own data; readers ignore it |
 
 A reader skips an entry of a kind it does not know. It MAY play none of them: a player without soft parts draws the
-same still picture. `rig.parts` holds at most 32 entries.
+same still picture. `rig.parts` holds at most 32 entries. A part's weight is its kind's shape times its blocks: each
+cut, each pin and the mask multiplied in. A reader weighs each place at its position at rest (the model as built), once,
+and every layer there takes that weight, except the layers of a group the part `avoid`s.
 
-### `kind: "ear"`: an upright animal ear
+### E.1 `kind: "ear"`: an upright animal ear
 
 A band along the ear's spine. Its weight is 0 at the root and rises along the spine to 1, full across the width and
 easing to 0 past it. Each place in the band turns about the root by the ear's angle times its weight: a damped spring
@@ -406,13 +413,110 @@ few frames; the first comes 2–6 s after the model loads. `tuning.parts` scales
 hang at most to 1); at 0 every ear is at rest at once. On a model with keyforms the turn comes on top of what the keyforms
 give, the same for every layer at a place, so the layers do not part there any more than the keyforms alone part them.
 
-What a reader does with an entry that is not valid: it skips that entry and plays the others, and the model plays on.
-Not valid: an `id` missing, not an id, or used before; a `spine` other than 2–16 points of two numbers, any point
-outside the canvas by more than its size (x from −width to 2 × width, y alike), or under 4 px long in all; a `width`
-other than two numbers above 0; any other field present and not a number (or two). A field missing or null takes its
-default. A number out of its range is brought into it, and a width past the canvas's longer side counts as that side.
-LivLiv Player plays at most 8 ears. It weighs the fields once, at load, at the lattice points of the layers' meshes in
-each part's reach: at most 262 144 points for all the parts, and at most 4 194 304 times a point is measured against a
-segment of its part's spine; the parts past either are not played.
+### E.2 `kind: "cheek"`: a cheek a pointer presses and pulls
+
+An ellipse on the face: full weight within its core, falling smoothly to 0 at its outline. A pointer held on it pulls
+it along, up to a soft limit; a press dents it and pushes it a little in; let go, it springs back. Nothing moves it
+on its own: it goes with the face. Lengths are canvas pixels.
+
+| field | range | default | |
+|---|---|---|---|
+| `center` | a point | required | the ellipse's centre, on the canvas as a spine's points are |
+| `radius` | above 0 | required | `[rx, ry]` |
+| `core` | 0.05–0.95 | 0.4 | the share of the radii at full weight |
+| `hz`, `damp` | 0.5–20, 0.05–2 | 5, 0.3 | the spring it comes back on |
+| `reach` | above 0 | 0.16 × `radius[0]` | how far a drag pulls it: a soft limit |
+| `inward` | 0–1 | 0.4 | the share of `reach` it may be pushed toward the face's middle (between the eyes, `anchors.eyes`) |
+| `press` | 0–1 | 0.45 | a press's dent: its depth |
+| `squish` | 0–1 | 0.5 | how far a press pushes the whole of it in, a share of `reach` |
+
+Hair over the cheek should stay still while the skin under it gives: a writer leaves it out with a `mask` (E.4) that is 0
+where the hair lies, not with `avoid`, which would keep the hair layers still and move what is under them, so a strand's
+copy painted underneath shows.
+
+How LivLiv Player plays a cheek (informative). A pointer is taken where the place at rest under it (through the face's
+mesh as drawn) has a cheek's weight above 0.15. Held, the cheek follows the drag on a stiff spring (9 Hz, damping 0.85),
+the drag softly capped at `reach` (`inward` of it toward the face's middle, `anchors.eyes`' middle across); a press
+that has not moved dents it, drawing the skin within 0.4 of its smaller radius in toward the press, `press` deep, and
+pushes it `squish` × `reach` in, held for at least 90 ms so the quickest tap shows. Let go, its own spring (`hz`,
+`damp`) takes it back. However far a writer sets `reach`, the player pulls a cheek no farther than 0.65 over the
+steepest slope of its weights across the meshes it draws, short of where a triangle would turn over. `tuning.parts` times `parts_cheek` scales the reach (within
+that) and the dent; at 0 nothing takes the pointer.
+
+### E.3 `kind: "mass"`: a soft mass that sways with the body
+
+Something soft that hangs on the body, a plush mascot's belly say: one or two lobes, each moving whole as the body
+moves, and the give in a band round them where they join the rest. The body's motion at the mass throws it on a spring:
+the torso's, the head's turn, nod and roll counted as the body's motion there, a breath, and the mouth opening. Lengths
+are canvas pixels, written for the model as it is: a reader does not scale them.
+
+| field | range | default | |
+|---|---|---|---|
+| `lobes` | 1–2 | required | `[{ "center": [x, y], "radius": [rx, ry] }, …]`: each lobe at full weight. Of two, the one further left moves on the first spring, the other on the `pair` spring |
+| `band` | 0.2–3 each | [1.2, 0.9, 0.9] | `[up, side, down]`: the band past a lobe in which its weight falls smoothly to 0, in the lobe's radii; between straight up (or down) and across it goes by the angle, `side + (up − side) · uy² / d²` at the place `(ux, uy)` in the lobe's radii, `d` its length. Two lobes join as `1 − (1 − a)(1 − b)` |
+| `max` | above 0 | required | the most it moves: a soft limit, shown as `max · tanh(x / max)` |
+| `hz`, `damp` | 0.5–6, 0.05–1.5 | 2, 0.3 | the first lobe's spring |
+| `pair` | | `{ "hz": 0.92, "gain": 0.9 }` | the second lobe's spring: its frequency a share of the first's (0.7–1), under the same forces; shown as `max · tanh(gain · x / max)` (`gain` 0.5–1) |
+| `swing` | 0–0.5 | 0.12 | how much more the lower part of a lobe travels than its top |
+| `squash` | 0–0.5 | 0.15 | how much it narrows as it drops and widens as it lifts |
+| `drive` | 0–3 | 0.5 | how far the body's acceleration at it throws it |
+| `side` | 0–1.5 | 1 | the share of that sideways |
+| `lag` | 0–0.3 | 0.05 | how far it trails the body (s) |
+| `head` | 0 to the canvas's longer side / 50 each | [0, 0, 0] | `[turn, nod, roll]`: the head's angles taken as the body's motion at the mass, in px a degree |
+| `breath` | 0 to the longer side / 50 | 0 | how far it rises at a full breath (px) |
+| `talk` | 0 to the longer side / 2 | 0 | a push down as the mouth opens (px per opening a second) |
+
+The place the body's motion is measured at is the mean of the lobes' centres.
+
+A writer keeps a mass from folding: moved by `max` in any direction, every triangle of the meshes in its region stays the
+right way round (the band wide enough for `max`, the pins and cuts no steeper than it allows). A reader only holds the
+motion within `max` (the soft limit above); it does not limit a mass further, as it does a cheek's pull (E.2).
+
+How LivLiv Player plays a mass (informative). Its middle is where the torso's rigid motion puts it (breathing, the turn
+it follows, a full-body pose), on a half-body model plus the picture's own move (a hop, the talking bob), plus the
+head's angles times `head` (a turn or a roll to the right moves it right, a nod up moves it up). At each physics step
+(1/120 s) the middle's speed and acceleration are smoothed over about 40 ms. The spring is pushed by `drive` times the
+acceleration, against it (`side` of that across), and pulled back against the speed, `lag` times the speed kept softly
+within half of `max`; the mouth opening pushes it down, `talk` times the opening's rate; a breath lifts where it rests,
+`breath` times the torso's breath. The second lobe takes the same pushes on its own spring. A place in the mass moves by
+each lobe's offset times its share of that lobe (`a / (a + b)` of its weight), times `1 + swing · v` with `v` its height
+in the lobe (−1 at the top to 1.5 below, in radii), and across by `−squash` times the lobe's drop times where it lies
+across it (−1.5 to 1.5 radii). `tuning.parts` times `parts_mass` scales the pushes; at 0 the mass is at rest at once.
+
+### E.4 The shared blocks
+
+Any part may carry these, and each multiplies its weight:
+
+| field | | |
+|---|---|---|
+| `cuts` | at most 4 | `[{ "axis": "x" \| "y", "from": a, "to": b }, …]`, `a` ≠ `b`: along the axis the weight rises smoothly from 0 at `a` to 1 at `b` (0 on `a`'s side, 1 on `b`'s). A cut across a cheek below the eyes, or across the top of a mass |
+| `pins` | at most 8 | `[{ "line": [[x, y], …], "near": r0, "far": r1 }, …]`: 2–16 points on the canvas, `0 ≤ near < far`: 0 within `near` of the line, 1 past `far`, smooth between. Something drawn in front of the part, kept still |
+| `mask` | | `{ "origin": [x0, y0], "step": s, "size": [w, h], "data": "…" }`: a grid of `w × h` points (at most 16 384), the point `(i, j)` at `(x0 + i·s, y0 + j·s)`, row by row from the top, one byte each (0–255 for 0–1) in standard base64 with `=` padding; `step` 2–64, `origin` on the canvas. Between points the value is bilinear; outside the grid it is the grid's nearest edge. The model's own lattice (`rig.lattice`, or the formula of Appendix C) is a good step: a cheek's mask is then a few hundred bytes |
+| `avoid` | | layer groups (`head`, `body`, `hair_back`, `hair_side`, `hair_front`, `hair_inner`) the part leaves where they are. The layers above stay still and those below move, so where they meet the lower layers may show: a `mask` is usually the better choice |
+
+### E.5 `needs`, and fields to come
+
+Fields added after 4.3 are optional, and a reader that does not know one plays the part as if it were not there. A
+field that makes a part move less, or not at all somewhere, is a different matter: a reader that ignored it would move
+what should keep still. A writer that uses such a field lists its name in the entry's `needs` (at most 16 names), and a
+reader skips an entry that needs a field it does not know, as it skips a kind it does not know. A 4.3 reader knows the
+fields in this appendix.
+
+### E.6 Entries that are not valid
+
+A reader skips an entry that is not valid and plays the others, and the model plays on. Not valid: an `id` missing, not
+an id, or used before (by a part of any kind); a point other than two numbers, or outside the canvas by more than its
+size (x from −width to 2 × width, y alike); a `spine` other than 2–16 points, or under 4 px long in all; a `width`,
+`radius` or lobe radius other than two numbers above 0; `lobes` other than 1–2; `max` missing or not above 0; a `band`
+other than three numbers, a `head` other than three, a `pair` other than an object of numbers; a cut, pin or mask other
+than above; an `avoid` naming anything but a layer group; `needs` other than a list of names; any other field present
+and not a number (or two). A mask is checked before it is decoded: its size, the length of its data (4 × ⌈w·h / 3⌉) and
+its letters. A field missing or null takes its default. A number out of its range is brought into it, a width, a
+radius, a reach or `max` past the canvas's longer side counts as that side, and a radius under 1 px as 1 px.
+
+LivLiv Player plays at most 8 ears, 4 cheeks and 2 masses, and at most 65 536 bytes of masks in all; the parts past
+these are not played. It weighs the fields once, at load, at the lattice points of the layers' meshes in each part's
+reach: at most 262 144 points for all the parts, and at most 4 194 304 times a point is measured against a segment of
+its part's spine or pins (and once more for its shape); the parts past either are not played.
 
 "Live2D" is a trademark of Live2D Inc.; LivLiv is not affiliated with it.

@@ -22,7 +22,7 @@ import { CROUCH_CAM, FB_ANKLE, FB_ANKLE_BAND, FB_CAM_SWAY, FB_GAIN, FB_HEM_C, FB
   FB_HIP_BACK, FB_HIP_C, FB_HIP_IDLE, FB_HIP_K, FB_HIP_REACH, FB_HIP_SLIDE, FB_HIP_TILT, FB_SHOULDER_ANSWER, FB_WAIST,
   fitBox, fullBody, type BodyAnchors, type Fit, type FullBody } from './fullbody'
 import { BLINK_HOLD, PARAM_RANGES, blinkOpen, blinkOver, defaultParams, eyeFade, smooth, type Params } from './params'
-import { SoftRig, latticeBox, partsGain, readParts, seeded, softRandom, spineField, withinBudget, type PartDef } from './parts'
+import { DENT_R, SoftRig, TAKE, dentNorm, fieldOf, foldCap, latticeBox, meshSlope, moveVertices, partsGains, partsOn, reactionExpression, readParts, seeded, softRandom, stepReaction, vertexData, withinBudget, type PartDef } from './parts'
 
 export { BLINK_HOLD, PARAM_RANGES, blinkOpen, blinkOver, defaultParams, eyeFade, smooth, type Params }
 
@@ -221,16 +221,21 @@ export type Tuning = { turn: number; nod: number; hair: number; blink: number; e
   /** long hair resting on the body (hairRestOf): the share of the head's motion that hair lying on the body below the neck
    *  gives up to the body's. 0 is as before 0.6.0; unset, the default */
   hairRest?: number
-  /** the soft parts' motion (rig.parts: an ear's swing and twitches), a factor up to 2 (partsGain): 0 is off, a frame as
-   *  without them */
-  parts?: number }
+  /** the soft parts' motion (rig.parts), a factor up to 2 (partsGain): 0 is off, a frame as without them */
+  parts?: number
+  /** each kind's on top of it (partsGains: times parts, at most 2): the ears' swing and twitches, the cheeks' give, the
+   *  masses' sway */
+  partsEar?: number; partsCheek?: number; partsMass?: number }
 export const defaultTuning = (): Tuning => ({ turn: 1, nod: 1, hair: 1, blink: 1, expr: 1, mouth: 1, breath: 1, gaze: 1 })
-/** A model's own feel settings, as a load starts from them: its tuning over the defaults. A `parts` that is no number from 0
- *  up is left out (the default, 1): players before 0.7 never read it, and kept it would reach player.tuning as it is
+/** the soft parts' strengths in tuning */
+const PARTS_KEYS = ['parts', 'partsEar', 'partsCheek', 'partsMass'] as const
+/** A model's own feel settings, as a load starts from them: its tuning over the defaults. A soft parts' strength (parts,
+ *  partsEar, partsCheek, partsMass) that is no number from 0 up is left out (the default, 1): players up to 0.6.1 never
+ *  read them, and kept it would reach player.tuning as it is
  *  @internal */
 export function ownTuning(m: { tuning?: Partial<Tuning> } | null | undefined): Tuning {
   const t: Tuning = { ...defaultTuning(), ...(m?.tuning || {}) }
-  if (t.parts !== undefined && !(typeof t.parts === 'number' && Number.isFinite(t.parts) && t.parts >= 0)) delete t.parts
+  for (const k of PARTS_KEYS) if (t[k] !== undefined && !(typeof t[k] === 'number' && Number.isFinite(t[k]) && t[k] >= 0)) delete t[k]
   return t
 }
 /** the deepest the bangs go when tuning.fringe pulls them out: the usual 0.15 bangs reach 2x; at 0.45 (3x) strands
@@ -299,9 +304,9 @@ interface GLLayer {
   kf?: (Float32Array | null)[]
   /** the chains bending it (LayerDef.bones), and for brows over chained bangs the bangs' chains (alt) */
   skin?: Skin; altSkin?: Skin
-  /** soft parts (rig.parts): the vertices inside a part's field, each with the part (index into Puppet.soft.runs), its
-   *  weight there and its offset from the part's root, at rest */
-  inParts?: { i: Int32Array; p: Uint8Array; w: Float32Array; qx: Float32Array; qy: Float32Array }
+  /** soft parts (rig.parts): for each part whose field takes in some of this layer's vertices, the part (index into
+   *  Puppet.soft.runs), those vertices and what each keeps at rest (parts.ts vertexData) */
+  inParts?: { k: number; i: Int32Array; d: Float32Array }[]
 }
 /** per vertex and bone (n x B, flat): the chain (index into Puppet.chainRuns), the segment its nearest point lies on, how
  *  far along it, the vertex's offset from that point, and its weight */
@@ -664,11 +669,23 @@ export class Puppet {
   /** the soft parts in motion (rig.parts), or null: none this player plays
    *  @internal */
   soft: SoftRig | null = null
-  /** a seed for the soft parts' twitches (a load starts them from it), for tests and recordings: the same twitches at the
-   *  same moments on every run. null: from the platform's random bytes, never from Math.random, which the idle motion
-   *  draws its blinks and glances from
+  /** A seed for the soft parts' twitches, which each load starts from: the same twitches at the same moments on every
+   *  run, for tests and recordings (any number, taken as a 32-bit whole one). null: from the platform's random bytes.
+   *  Never from Math.random, which the idle motion draws its blinks and glances from. Not a secret's randomness */
+  partsSeed: number | null = null
+  /** what a cheek held shows (touch): an expression (an id of the model's; 'shy' also finds a model's own expression
+   *  labelled as the standard shy one) at a weight, from the press until `tap` s after the pointer lets go; null: none.
+   *  It does not show while the page shows another expression */
+  touchReaction: { expression: string; weight: number; tap: number } | null = { expression: 'shy', weight: 0.8, tap: 1.2 }
+  /** the touch reaction: its weight as shown, the expression it shows and the name that was resolved to it */
+  private reactShown = 0
+  private react: { name: string | null; id: string | null } = { name: null, id: null }
+  /** set by a player while the page shows the smile as an expression of its choosing (not the idle's or a tracked one):
+   *  the touch reaction does not show over it
    *  @internal */
-  softSeed: number | null = null
+  smileChosen = false
+  /** the head's roll as the last frame drew it (cos, sin): a drag is turned into the parts' rest frame by it */
+  private softRoll: [number, number] = [1, 0]
   /** the keyforms the keys were measured from, kept to measure them again when turn, nod, fringe or hairRest changes
    *  (retune), and their fields decoded */
   private kfFile: KeyformFile | undefined = undefined
@@ -854,7 +871,8 @@ export class Puppet {
     }
     Object.assign(this, { lastHead: { ...b.lastHead }, drive: { ...b.drive }, body: { ...b.body }, bust: { ...b.bust }, fbm: { ...b.fbm }, sway: { ...b.sway },
       crouch: b.crouch, dip: b.dip, expr: { ...b.expr }, smileShown: b.smileShown })
-    if (this.soft && b.soft) this.soft.carry(b.soft)
+    if (this.soft && b.soft) this.soft.carry(b.soft, this.time)
+    this.reactShown = b.reactShown
     this.pv.roll = NaN
   }
 
@@ -938,40 +956,52 @@ export class Puppet {
     else if (keyforms) console.warn('LivLiv: keyforms.json is not one this player reads; the character plays on the rig alone')
   }
 
-  /** The soft parts this player plays (rig.parts, within LIMITS), and each layer's vertices inside their fields: their
-   *  weights and their offsets from the part's root, at rest. One field over the lattice: every layer at a place moves
-   *  alike, the copy of an ear painted into the hair behind it with the ear */
+  /** The soft parts this player plays (rig.parts, within LIMITS), and each layer's vertices inside their fields: what
+   *  each keeps at rest (vertexData). One field over the lattice: every layer at a place moves alike, the copy of an ear
+   *  painted into the hair behind it with the ear; the layers of a group a part avoids are left out of it */
   private buildSoft(model: ModelDef): SoftRig | null {
     for (const L of this.layers) L.inParts = undefined
+    this.react = { name: null, id: this.react?.id ?? null }  // the reaction's expression is looked up again in this model
     const warn = (why: string) => console.warn(`LivLiv: ${why}`)
-    const ears = readParts(model, warn)
-    if (!ears.length) return null
+    const parts = readParts(model, warn)
+    if (!parts.length) return null
     const cell = latticeOf(model)
-    const kept = withinBudget(ears.map((e) => ({ id: e.id, field: spineField(e), e })), model.layers, cell, warn)
+    const kept = withinBudget(parts.map((p) => ({ id: p.id, field: fieldOf(p), p })), model.layers, cell, warn)
     if (!kept.length) return null
-    const rig = new SoftRig(kept.map((k) => k.e), model.anchors.head.cx, this.time, this.softSeed != null ? seeded(this.softSeed) : softRandom())
-    const fields = rig.runs.map((R) => R.part.field)
+    // the face's middle across, which a cheek is pushed toward: between the eyes; with one eye, the face's box's middle
+    const A = model.anchors, eyes = A.eyes ?? []
+    const midX = eyes.length >= 2 ? eyes.reduce((n, e) => n + (e[0] + e[2]) / 2, 0) / eyes.length : A.face ? (A.face[0] + A.face[2]) / 2 : A.head.cx
+    const rig = new SoftRig(kept.map((k) => k.p), A.head.cx, this.time, typeof this.partsSeed === 'number' && Number.isFinite(this.partsSeed) ? seeded(this.partsSeed) : softRandom(), kept.map((k) => k.field), midX)
     for (const L of this.layers) {
-      const [lx0, ly0, lx1, ly1] = latticeBox(L.def, cell)
-      const near = fields.flatMap((f, k) => (f.box[0] <= lx1 && f.box[2] >= lx0 && f.box[1] <= ly1 && f.box[3] >= ly0 ? [k] : []))
-      if (!near.length) continue
-      const ii: number[] = [], pp: number[] = [], ww: number[] = [], qx: number[] = [], qy: number[] = []
-      for (let i = 0; i < L.rest.length / 2; i++) {
-        const x = L.rest[2 * i], y = L.rest[2 * i + 1]
-        for (const k of near) {
-          const [x0, y0, x1, y1] = fields[k].box
+      const [lx0, ly0, lx1, ly1] = latticeBox(L.def, cell), sets: NonNullable<GLLayer['inParts']> = []
+      rig.runs.forEach((R, k) => {
+        const f = R.part.field, [x0, y0, x1, y1] = f.box
+        if (x0 > lx1 || x1 < lx0 || y0 > ly1 || y1 < ly0 || R.def.avoid.includes(L.def.group)) return
+        const ii: number[] = [], dd: number[] = []
+        for (let i = 0; i < L.rest.length / 2; i++) {
+          const x = L.rest[2 * i], y = L.rest[2 * i + 1]
           if (x < x0 || x > x1 || y < y0 || y > y1) continue
-          const w = fields[k].at(x, y)
-          if (w > 1e-3) { const r = rig.runs[k].root; ii.push(i); pp.push(k); ww.push(w); qx.push(x - r[0]); qy.push(y - r[1]) }
+          const w = f.at(x, y)
+          if (w > 1e-3) { ii.push(i); vertexData(R, x, y, w, dd) }
         }
-      }
-      if (ii.length) L.inParts = { i: Int32Array.from(ii), p: Uint8Array.from(pp), w: Float32Array.from(ww), qx: Float32Array.from(qx), qy: Float32Array.from(qy) }
+        if (ii.length) sets.push({ k, i: Int32Array.from(ii), d: Float32Array.from(dd) })
+      })
+      if (sets.length) L.inParts = sets
     }
+    // a cheek is pulled no farther than its weights over the meshes drawn allow before a triangle would turn over
+    const slope = new Map<number, number>()
+    for (const L of this.layers) for (const s of L.inParts ?? []) {
+      if (rig.runs[s.k].kind !== 'cheek') continue
+      const w = new Float32Array(L.rest.length / 2)
+      for (let j = 0; j < s.i.length; j++) w[s.i[j]] = s.d[4 * j]
+      slope.set(s.k, Math.max(slope.get(s.k) ?? 0, meshSlope(L.rest, L.tri, w)))
+    }
+    for (const [k, g] of slope) { const R = rig.runs[k]; if (R.kind !== 'ear') R.cap = foldCap(g) }
     return rig
   }
 
   /** the soft parts this player plays for the model loaded (rig.parts): their ids and kinds */
-  get softParts(): { id: string; kind: string }[] { return (this.soft?.runs ?? []).map((R) => ({ id: R.part.id, kind: R.part.kind })) }
+  get parts(): { id: string; kind: string }[] { return (this.soft?.runs ?? []).map((R) => ({ id: R.part.id, kind: R.part.kind })) }
 
   /** each key pose's fields, as a per-vertex offset from the rig's own pose at that key: measured once here with the
    *  springs at rest, the torso settled and the face neutral, so at the key the character stands exactly as in the clip
@@ -1356,7 +1386,12 @@ export class Puppet {
 
   /** how opaque an expression patch (or its brows) is drawn */
   private exprAlpha(d: LayerDef) {
-    return smooth(0.3, 0.7, d.param === 'smile' || !d.param ? this.smileShown : (this.expr[d.param] ?? 0))
+    return smooth(0.3, 0.7, d.param === 'smile' || !d.param ? this.exprOf('smile') : this.exprOf(d.param))
+  }
+  /** an expression's weight as set (the smile as shown), or the touch reaction's where it shows more of it */
+  private exprOf(param: string) {
+    const v = param === 'smile' ? this.smileShown : this.expr[param] ?? 0
+    return this.reactShown > 0 && param === this.react.id ? Math.max(v, this.reactShown) : v
   }
 
   /** a layer's opacity from its show / hide expressions (1 without them) */
@@ -1382,7 +1417,7 @@ export class Puppet {
   }
 
   /** an expression's weight as shown (smile eases, the others are set by the page) */
-  private exprValue(param: string) { return param === 'smile' ? this.smileShown : this.expr[param] ?? 0 }
+  private exprValue(param: string) { return this.exprOf(param) }
 
   /** every chain one step: verlet rope pulled toward its drawn shape (counter-turned by the tilt as far as it hangs,
    *  bent by expressions, swayed by wind), thrown by its root's acceleration, its segments kept at length */
@@ -1809,15 +1844,18 @@ export class Puppet {
     for (const k of ['angleX', 'angleY', 'angleZ'] as const) P[k] = Math.max(PARAM_RANGES[k][0], Math.min(PARAM_RANGES[k][1], P[k]))
     const steps = Math.max(1, Math.ceil(dt / (1 / 120))) // sub-step physics for stability
     this.fbParts = false
-    // the soft parts: off (tuning.parts 0), at rest and not stepped
-    const gain = partsGain(this.tuning.parts), soft = this.soft && gain > 0 ? this.soft : null
-    if (this.soft && dt > 0) this.soft.frame(this.time, gain)
+    // the soft parts: off (tuning.parts 0, or a kind's 0), at rest and not stepped
+    const gains = partsGains(this.tuning), soft = this.soft && partsOn(gains) ? this.soft : null
+    if (this.soft && dt > 0) this.soft.frame(this.time, gains.ear)
     if (this.soft && !soft) this.soft.reset()
     for (let i = 0; i < steps; i++) {
+      const t = this.time - dt + (i + 1) * (dt / steps)
       this.stepBody(dt / steps); this.stepPhysics(dt / steps); this.stepChains(dt / steps)
-      if (soft) this.stepSoft(dt / steps, this.time - dt + (i + 1) * (dt / steps), gain)
+      if (soft?.turns.length) this.stepSoft(dt / steps, t, gains.ear)
       if (this.fb) this.stepFb(dt / steps)
+      if (soft?.shifts.length) this.stepShift(dt / steps, t, gains.cheek, gains.mass)
     }
+    this.stepReaction(dt)
     if (mesh) this.deform()
   }
 
@@ -1895,7 +1933,8 @@ export class Puppet {
     const fringeB = fringeScale(this.bangsDepth, this.tuning.fringe)
     const holdK = hairRestOf(this.tuning)  // long hair resting on the body
     // soft parts: not while the keyforms are measured (the rig alone), nor when they are off or every one is at rest
-    const softOn = !!this.soft && !this.kfOff && partsGain(this.tuning.parts) > 0 && !this.soft.still, softC = Math.cos(roll), softS = Math.sin(roll)
+    const softOn = !!this.soft && !this.kfOff && partsOn(partsGains(this.tuning)) && !this.soft.still, softC = Math.cos(roll), softS = Math.sin(roll)
+    if (!this.kfOff) this.softRoll = [softC, softS]
     for (const L of this.layers) {
       this.fbParts = !!this.fb && L.def.group === 'body'
       // a layer not drawn this frame (an expression that is off, closed lashes on an open eye) is not moved either;
@@ -1993,33 +2032,111 @@ export class Puppet {
     }
   }
 
-  /** the soft parts' springs, one physics sub-step: each root where the head puts it (and the torso under the head) */
+  /** the ears' springs, one physics sub-step: each root where the head puts it (and the torso under the head) */
   private stepSoft(dt: number, time: number, gain: number) {
     const P = this.params, A = this.model.anchors, hp: [number, number] = [0, 0], nb: [number, number] = [0, 0], S = this.soft!
     this.bodyOffset(A.head.cx, A.neck_y, P, nb)
     const roll = (P.angleZ * Math.PI) / 180 * this.rig.roll * this.tuning.turn
-    for (const R of S.runs) {
+    for (const R of S.turns) {
       this.headXform(R.root[0], R.root[1], 0, P, hp)
       S.step(R, { dt, time, gain, root: [hp[0] + nb[0], hp[1] + nb[1]], roll })
     }
     S.settle()
   }
 
-  /** Soft parts: each vertex in a part's field moves as its place AT REST turns about the part's root by the spring's
-   *  angle times its weight, that offset turned with the head's roll. Worked out from the rest place, so every layer at
-   *  one place moves by exactly the same amount; a layer that draws from outB (brows over the bangs) moves it alike */
-  private applySoft(L: GLLayer, rc: number, rs: number) {
-    const pw = L.inParts!, o = L.out, oB = L.outB, runs = this.soft!.runs
-    for (let k = 0; k < pw.i.length; k++) {
-      const a = runs[pw.p[k]].theta * pw.w[k]
-      if (a === 0) continue
-      const i = pw.i[k], c = Math.cos(a) - 1, s = Math.sin(a), qx = pw.qx[k], qy = pw.qy[k]
-      const dx = c * qx - s * qy, dy = s * qx + c * qy
-      const ox = dx * rc - dy * rs, oy = dx * rs + dy * rc
-      o[2 * i] += ox; o[2 * i + 1] += oy
-      if (oB) { oB[2 * i] += ox; oB[2 * i + 1] += oy }
+  /** the cheeks' and the masses' springs, one physics sub-step. A mass's middle is where the torso's rigid motion puts it
+   *  (breathing, the turn it follows, a full-body pose), plus on a half-body model the picture's own move (a hop, the
+   *  talking bob), plus the head's turn, nod and roll times its `head` (+ turn and + roll: + x; + nod: up) */
+  private stepShift(dt: number, time: number, cheek: number, mass: number) {
+    const P = this.params, S = this.soft!, w: [number, number] = [0, 0]
+    const breath = P.breath * this.tuning.breath * this.rig.breath * this.rig.body.breath
+    for (const R of S.shifts) {
+      if (R.def.kind === 'mass') {
+        const c = R.anchor, hd = R.def.head
+        this.bodyOffset(c[0], c[1], P, w, false)
+        w[0] += c[0]; w[1] += c[1]
+        if (!this.fb) {
+          // (a canvas of no size has a view that is no number: the picture's move is left out then)
+          const [sx, sy] = this.lastView
+          if (this.move.x && Number.isFinite(sx) && sx) w[0] += (this.move.x * 2) / Math.abs(sx)
+          if (this.move.y && Number.isFinite(sy) && sy) w[1] -= (this.move.y * 2) / Math.abs(sy)
+        }
+        w[0] += hd[0] * P.angleX + hd[2] * P.angleZ; w[1] -= hd[1] * P.angleY
+      } else { w[0] = R.anchor[0]; w[1] = R.anchor[1] }
+      S.stepShift(R, { dt, time, gain: R.kind === 'mass' ? mass : cheek, root: w, roll: 0, mouth: P.mouthOpen, breath })
     }
   }
+
+  /** Soft parts: each vertex in a part's field moves by the part's motion, worked out from its place AT REST, so every
+   *  layer at one place moves by exactly the same amount (parts.ts moveVertices); a layer that draws from outB (brows
+   *  over the bangs) moves it alike */
+  private applySoft(L: GLLayer, rc: number, rs: number) {
+    const runs = this.soft!.runs
+    for (const s of L.inParts!) moveVertices(runs[s.k], s.i, s.d, L.out, L.outB, rc, rs)
+  }
+
+  /** the touch reaction, a frame: its expression looked up once per model and name, its weight eased (stepReaction) */
+  private stepReaction(dt: number) {
+    const r = this.touchReaction, S = this.soft
+    if (r && typeof r.expression === 'string' && this.model && r.expression !== this.react.name) {
+      const id = reactionExpression(this.model.expressions, r.expression)
+      if (id !== this.react.id) this.reactShown = 0
+      this.react = { name: r.expression, id }
+    }
+    const id = this.react.id
+    // none, or the cheeks off: none at once (a frame as without them)
+    if (!S || !id || !(partsGains(this.tuning).cheek > 0)) { this.reactShown = 0; return }
+    const other = this.smileChosen || Object.entries(this.expr).some(([k, v]) => k !== id && v > 0.01)
+    const live = r && typeof r.expression === 'string' ? r : null
+    this.reactShown = stepReaction(this.reactShown, dt, this.time, S.touchT, !!S.held, live, other)
+  }
+
+  /** A pointer on a soft part that takes one: a cheek, which a press dents and pushes a little in, a drag pulls (softly,
+   *  within its reach) and letting go springs back; while held the touch reaction shows. (x, y): model px as the last
+   *  frame drew them (canvasToModel), as poke takes them. 'down' returns whether a cheek took the pointer: the place at
+   *  rest under it (through the face's mesh as drawn) is where a cheek's weight is past TAKE, the heaviest one there; the
+   *  page then keeps the gesture from its other uses, and a pointer not taken is the page's (a poke). 'move' and 'up'
+   *  return whether one was held; 'cancel' lets go as 'up' does and the reaction fades at once (the system took the
+   *  pointer: a second finger, the page hidden). Nothing takes it while the cheeks' strength is 0 */
+  touch(phase: 'down' | 'move' | 'up' | 'cancel', x: number, y: number): boolean {
+    const S = this.soft
+    if (!S || !this.model) return false
+    if (phase === 'down') {
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !(partsGains(this.tuning).cheek > 0)) return false
+      const face = this.byId.get('face')
+      const rest = (face && restOn({ id: face.def.id, group: face.def.group, rest: face.rest, out: face.out, tri: face.tri }, x, y)) || [x, y]
+      let best: (typeof S.shifts)[number] | null = null, most = TAKE
+      for (const R of S.shifts) {
+        if (R.kind !== 'cheek') continue
+        const w = R.part.field.at(rest[0], rest[1])
+        if (w > most) { most = w; best = R }
+      }
+      if (!best) return false
+      S.touchDown(best, [x, y], rest, this.time)
+      // how steeply the dent there bends the meshes drawn: the dent is held within what the pull leaves (BEND_MAX)
+      const k = S.runs.indexOf(best), D = best.def as { radius: [number, number] }, rp = DENT_R * Math.min(D.radius[0], D.radius[1])
+      let bend = 0
+      for (const L of this.layers) for (const s of L.inParts ?? []) {
+        if (s.k !== k) continue
+        const env = new Float32Array(L.rest.length / 2)
+        for (let j = 0; j < s.i.length; j++) env[s.i[j]] = s.d[4 * j + 1]
+        bend = Math.max(bend, dentNorm(L.rest, L.tri, env, best.pressAt, rp))
+      }
+      if (bend > 0) best.dentNorm = bend
+      return true
+    }
+    const R = S.held
+    if (!R) return false
+    if (phase === 'move') {
+      const dx = x - R.hold.at[0], dy = y - R.hold.at[1], [c, s] = this.softRoll
+      S.touchMove(dx * c + dy * s, -dx * s + dy * c, this.time)
+    } else S.touchUp(this.time, phase === 'cancel')
+    return true
+  }
+  /** whether a pointer holds a soft part (touch) */
+  get touching(): boolean { return !!this.soft?.held }
+  /** where the pointer holding a soft part went down (model px as drawn), null when none does */
+  get touchAt(): [number, number] | null { const R = this.soft?.held; return R ? [R.hold.at[0], R.hold.at[1]] : null }
 
   // ---------------------------------------------------------------- draw
   private drawLayer(L: GLLayer, tex: WebGLTexture, alpha: number, verts?: Float32Array, cut = 0) {
@@ -2373,7 +2490,7 @@ export class Puppet {
     const runs = this.chainRuns.map((C) => ({ p: C.p.slice(), q: C.q.slice(), disp: C.disp.slice(), beta: C.beta.slice(), started: C.started, moving: C.moving }))
     const chains = Object.values(this.chains).map((c) => c.map((q) => ({ ...q })))
     const keep = { lastHead: { ...this.lastHead }, drive: { ...this.drive }, body: { ...this.body }, bust: { ...this.bust }, fbm: { ...this.fbm },
-      sway: { ...this.sway }, crouch: this.crouch, dip: this.dip, kfOff: this.kfOff }
+      sway: { ...this.sway }, crouch: this.crouch, dip: this.dip, kfOff: this.kfOff, react: this.reactShown }
     const soft = this.soft  // the soft parts go on as they are: the keyforms are measured without them
     this.soft = null
     this.resetPhysics()
@@ -2383,7 +2500,7 @@ export class Puppet {
     this.chainRuns.forEach((C, i) => { const r = runs[i]; C.p.set(r.p); C.q.set(r.q); C.disp.set(r.disp); C.beta.set(r.beta); C.started = r.started; C.moving = r.moving })
     Object.values(this.chains).forEach((c, i) => c.forEach((q, j) => Object.assign(q, chains[i][j])))
     Object.assign(this, { lastHead: keep.lastHead, drive: keep.drive, body: keep.body, bust: keep.bust, fbm: keep.fbm, sway: keep.sway, crouch: keep.crouch, dip: keep.dip })
-    this.kfOff = keep.kfOff
+    this.kfOff = keep.kfOff; this.reactShown = keep.react
     this.soft = soft
     this.pv.roll = NaN  // the full-body pose's memo holds the measuring pose: worked out again next frame
   }
@@ -2400,6 +2517,7 @@ export class Puppet {
     this.fbm = { hs: 0, hv: 0, tilt: 0, tanTilt: 0, hem: 0, hemV: 0, breath: 0 }
     this.crouch = 0; this.dip = 0; this.pv.roll = NaN
     this.soft?.reset()
+    this.reactShown = 0
   }
 
   snapshot(): string { return this.canvas.toDataURL('image/png') }

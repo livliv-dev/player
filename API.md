@@ -74,6 +74,7 @@ new Player(canvas: HTMLCanvasElement, options?: PlayerOptions)
 | `renderWhenHidden` | `false` | keep drawing (and calling `onFrame`) while the canvas is out of view, for a live output or a recording; the browser still slows a tab in the background |
 | `parameterProfile` | none | a response profile for the final pose, see [Response profiles](#response-profiles) |
 | `lang` | the browser's | the language `expressions[].label` is picked in (a BCP 47 tag: `en`, `ja`, `zh-TW` …) |
+| `partsSeed` | none | a seed for the soft parts' twitches: every load twitches at the same moments (tests, recordings). Also `player.partsSeed`, from the next load |
 
 `idle`, `followPointer`, `renderWhenHidden` and `parameterProfile` can also be changed later on the player.
 
@@ -155,7 +156,7 @@ try {
 | `expressions` | `{ id, label, labels }[]`: what `setExpression()` takes. Standard ids (`smile`, `shy`, `angry`, `sad`, `surprised` …, [FORMAT.md](FORMAT.md#appendix-a-standard-expression-ids-40)) mean the same on every model; `x_…` ids are the model's own. `label` is the name in `lang`, `labels` every language's |
 | `watermark` | the mark drawn over the character: `"LivLiv"`, the owner's own text, or `null` |
 | `meta` | a v4 package's `meta`: `author`, `license` (`{ id, url }`), `generator`, `created`, `watermark`; `null` before v4 |
-| `parts` | `{ id, kind }[]`: the soft parts this player plays (the model's `rig.parts`, see [Soft parts](#soft-parts)), empty when it has none. Players before 0.7 do not set it |
+| `parts` | `{ id, kind }[]`: the soft parts this player plays (the model's `rig.parts`, see [Soft parts](#soft-parts)), empty when it has none. Players up to 0.6.1 do not set it |
 
 `player.model` is the loaded model's `ModelInfo` (null before the first load), `player.expressions` its expressions.
 
@@ -230,21 +231,49 @@ measures its key poses again before the next frame, so it draws exactly as it wo
 ### Soft parts
 
 A model may carry soft parts (`rig.parts`, format 4.3, [FORMAT.md](FORMAT.md#appendix-e-soft-parts-rigparts-43)):
-regions of the picture that move on their own, with no change to an image. The first kind is an upright animal ear: it
-swings a little as the head moves, and twitches now and then, every 5 to 10 seconds by default. A model without
-`rig.parts` plays as before, and so does one with them under `tuning.parts` 0.
+regions of the picture that move on their own, with no change to an image. Three kinds: an upright animal ear swings a
+little as the head moves and twitches now and then, every 5 to 10 seconds by default; a cheek gives under a pointer
+(nothing else moves it); a soft mass, one or two lobes, sways as the body and the head move, rises with a breath and
+dips as the mouth opens. A model without `rig.parts` plays as before, and so does one with them under `tuning.parts` 0.
 
 `player.model.parts` lists the parts this player plays (`{ id, kind }`), empty when there are none: show a setting for
-them only when it is not empty. `setTuning({ parts })` scales their motion (0 off, 1 the model's, at most 2). A page that
-may run on a player from before 0.7 asks first, since there `parts` is no setting and `setTuning` throws (changing
+them only when it is not empty. `setTuning({ parts })` scales their motion (0 off, 1 the model's, at most 2), and
+`partsEar`, `partsCheek`, `partsMass` each kind's on top of it (a kind moves `parts` times its own, at most 2). A page
+that may run on a player up to 0.6.1 asks first, since there these are no settings and `setTuning` throws (changing
 nothing):
 
 ```js
-if (player.model?.parts?.length) player.setTuning({ parts: 0 })   // undefined before 0.7: nothing to turn off
+if (player.model?.parts?.length) player.setTuning({ parts: 0 })   // undefined up to 0.6.1: nothing to turn off
+if (player.model?.parts?.some((p) => p.kind === 'mass')) player.setTuning({ partsMass: 0.5 })
 ```
 
 The twitches come at random moments, as blinks do; they are physics, like the hair's swing, so `renderPose(pose, dt)`
-moves them on by `dt` and a recorded pose does not fix when they come.
+moves them on by `dt` and a recorded pose does not fix when they come. To have them come at the same moments on every
+run (a test, a recording made again), give a seed: `new Player(canvas, { partsSeed: 7 })`, or `player.partsSeed = 7`
+before a load. The masses' sway and the cheeks' give are physics too, the same for the same poses and pointer.
+
+A cheek moves only under a pointer: hand the player your pointer events in the model's px. `touch('down', x, y)`
+returns whether a cheek took the pointer; then keep the gesture from your other uses of it (a drag of the stage, a
+poke), and give the player its moves and its end. A pointer not taken is yours:
+
+```js
+canvas.addEventListener('pointerdown', (e) => {
+  const [x, y] = player.canvasToModel(e.offsetX, e.offsetY)
+  if (player.touch?.('down', x, y)) { canvas.setPointerCapture(e.pointerId); return }   // undefined up to 0.6.1
+  player.poke(x, y)
+})
+canvas.addEventListener('pointermove', (e) => { if (player.touching) player.touch('move', ...player.canvasToModel(e.offsetX, e.offsetY)) })
+canvas.addEventListener('pointerup', (e) => { if (player.touching) player.touch('up', ...player.canvasToModel(e.offsetX, e.offsetY)) })
+canvas.addEventListener('pointercancel', () => { if (player.touching) player.touch('cancel', 0, 0) })
+```
+
+While a cheek is held the idle motion keeps still, the character keeps looking where the press went down, and the
+touch reaction shows: by default the model's `shy` expression (or its own expression labelled as the standard shy one)
+at 0.8, from the press until 1.2 s after the pointer lets go (at once on a cancel). Set `player.touchReaction` to
+`{ expression, weight, tap }` for another (`smile` too), or to null for none; it does not show while you show another
+expression (`setExpression`, the smile included). A hold that hears nothing from the page for 10 s (no move) lets go,
+as a lost `pointerup` would have.
+A recording (`PlaybackPose`) does not carry the pointer: turn touch off while you record.
 
 ### Blinks
 
@@ -561,7 +590,10 @@ What the high-level players add on top is theirs, not the renderer's. The idle m
 in `Puppet`, and neither is the first frame's warm-up: `puppet.prewarm` is off by default (Player turns it on; see the
 changelog for 0.6.0). The feel settings are `puppet.tuning`, read each frame; after changing `turn`, `nod`, `fringe` or
 `hairRest` on a model with keyforms, call `puppet.retune()`. The soft parts are the renderer's: `readParts` reads
-`rig.parts` as it does, `puppet.softParts` lists those it plays and `puppet.tuning.parts` scales them. So is the blink
+`rig.parts` as it does, `puppet.parts` lists those it plays, `puppet.tuning.parts` (and `partsEar`, `partsCheek`,
+`partsMass` on top of it, each kind at most 2) scales them, `puppet.partsSeed` seeds the twitches, and `puppet.touch()` takes a
+pointer on a cheek (`touching`, `touchAt`, `touchReaction`). Its idle motion is yours to tell: set `LivelyIdle.hold`
+from `puppet.touching` each frame, as Player does. So is the blink
 hand-over (`puppet.blinkHandover`, on); the hold that goes with it is the idle motion's: `LivelyIdle` and `IdleDriver` have
 `blinkHold` (0, as before 0.6). Set it to `BLINK_HOLD` while the hand-over is on, as Player does, or a frame often misses
 the bottom of a blink and it never shows the closed eye. `eyeFade`, `blinkOpen` and `blinkOver` are the curves they use.

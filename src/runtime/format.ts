@@ -42,18 +42,21 @@ export const LIMITS = {
   /** a layer's mesh covers its box on one lattice (latticeCell), whatever its image: the vertices of all the boxes, and of
    *  the layers bent by chains times how many bend them. The heaviest of 111 models here: 46 000 and 40 000 */
   vertices: 2 ** 21, skinned: 2 ** 20,
-  /** rig.parts (parts.ts readParts): entries in the list, points of a spine, ears played. A part's field is weighed at
-   *  load for the lattice points its box could hold (counted as for `vertices`): at most partVertices of them for all
-   *  the parts, and partWork pairs of such a point and a segment of its part's spine; the parts past either are not
-   *  played. Real ears take up to about 13 000 points and 40 000 pairs */
-  parts: 32, partPoints: 16, ears: 8, partVertices: 2 ** 18, partWork: 2 ** 22,
+  /** rig.parts (parts.ts readParts): entries in the list; points of a spine or a pin's line; parts played of each kind;
+   *  a mass's lobes; a part's cuts, pins and needs; a mask's points, and all the masks' bytes. A part's field is weighed
+   *  at load for the lattice points its box could hold (counted as for `vertices`): at most partVertices of them for
+   *  all the parts, and partWork pairs of such a point and a unit of its field's work (a segment of a spine or a pin,
+   *  plus one); the parts past either are not played. Real ears take up to about 13 000 points and 40 000 pairs */
+  parts: 32, partPoints: 16, ears: 8, cheeks: 4, masses: 2, lobes: 2, cuts: 4, pins: 8, needs: 16, maskCells: 16384,
+  maskBytes: 65536, partVertices: 2 ** 18, partWork: 2 ** 22,
 }
 /** an error a player can tell apart by its `code` (the SDK's LivLivError); livliv.ai reads only the words */
 export const coded = (code: string, message: string) => Object.assign(new Error(message), { code })
 
 /** no number in a model comes near this; past it sums overflow to Infinity and then NaN, and the character is gone */
 const BIG = 1e6
-const GROUPS = ['head', 'body', 'hair_back', 'hair_side', 'hair_front', 'hair_inner']
+/** the layer groups a model's layers are in */
+export const GROUPS: readonly string[] = ['head', 'body', 'hair_back', 'hair_side', 'hair_front', 'hair_inner']
 /** the lattice every layer's mesh sits on, in model px (the same for all: see Puppet.buildLayer) */
 export const latticeCell = (w: number, h: number) => Math.max(6, Math.round(Math.max(w, h) / 128))
 /** a model's lattice: rig.lattice when the model pins it (a full-body model keeps the head-chest density on its tall
@@ -223,7 +226,7 @@ interface V4Layer extends Omit<LayerDef, 'name' | 'depth'> { depth?: number; lab
 interface V4 {
   format: string; version: number; name: string; meta: ModelMeta; requires?: string[]; files?: ModelFiles
   canvas: [number, number]; profile?: { id: string; facing?: string; glasses?: boolean }
-  rig?: ModelDef['rig']; tuning?: Partial<Tuning> & { hair_front?: number; hair_back?: number; hair_sway?: number; hair_rest?: number }
+  rig?: ModelDef['rig']; tuning?: Partial<Tuning> & { hair_front?: number; hair_back?: number; hair_sway?: number; hair_rest?: number; parts_ear?: number; parts_cheek?: number; parts_mass?: number }
   anchors: ModelDef['anchors']; expressions?: { id: string; label: Labels; hotkey?: string }[]; layers: V4Layer[]
 }
 
@@ -244,9 +247,11 @@ function lower(m: V4, lang: string): ModelDef {
     ({ ...L, depth: L.depth ?? 0, name: label ? pickLabel(label, 'en', L.id) : L.id, ...(expression ? { param: expression } : {}) }) as LayerDef)
   let tuning: Partial<Tuning> | undefined
   if (m.tuning) {
-    const { hair_front, hair_back, hair_sway, hair_rest, ...t } = m.tuning
+    const { hair_front, hair_back, hair_sway, hair_rest, parts_ear, parts_cheek, parts_mass, ...t } = m.tuning
     tuning = { ...t, ...(hair_front !== undefined ? { hairFront: hair_front } : {}), ...(hair_back !== undefined ? { hairBack: hair_back } : {}),
-      ...(hair_sway !== undefined ? { hairSway: hair_sway } : {}), ...(hair_rest !== undefined ? { hairRest: hair_rest } : {}) }
+      ...(hair_sway !== undefined ? { hairSway: hair_sway } : {}), ...(hair_rest !== undefined ? { hairRest: hair_rest } : {}),
+      ...(parts_ear !== undefined ? { partsEar: parts_ear } : {}), ...(parts_cheek !== undefined ? { partsCheek: parts_cheek } : {}),
+      ...(parts_mass !== undefined ? { partsMass: parts_mass } : {}) }
   }
   const p = m.profile
   const mark = m.meta?.watermark

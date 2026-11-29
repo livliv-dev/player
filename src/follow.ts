@@ -31,9 +31,9 @@ export class Idle {
   }
 
   /** one frame of the idle motion into P: the keys it sets, and its smile over P's */
-  apply(P: Params, t: number, dt: number, now: { busy: boolean; tracked: boolean; faceFree: boolean }) {
+  apply(P: Params, t: number, dt: number, now: { busy: boolean; tracked: boolean; faceFree: boolean; hold?: boolean }) {
     const lv = this.lv
-    lv.busy = now.busy; lv.tracked = now.tracked; lv.faceFree = now.faceFree
+    lv.busy = now.busy; lv.tracked = now.tracked; lv.faceFree = now.faceFree; lv.hold = !!now.hold
     lv.look = this.turn
     lv.apply(this.P, t, dt)
     const r = this.resumed, x = r ? Math.min(1, Math.max(0, (t - r.t) / RESUME)) : 1, w = x * x * (3 - 2 * x)
@@ -57,7 +57,7 @@ export class Idle {
   /** the pointer at (x, y), CSS px from the canvas's top left (w × h its CSS size); on: it counts as on the stage (off,
    *  the character looks back) */
   pointer(p: Seen, x: number, y: number, w: number, h: number, on: boolean) {
-    if (this.held) return
+    if (this.held || this.lv.hold) return
     pointAt(this.lv, p as Puppet, x, y, w, h, on)
     if (on) this.turn = { x: clamp((x / Math.max(1, w) - 0.5) * 2, -1, 1), y: clamp(-(y / Math.max(1, h) - 0.3) * 1.6, -1, 1) }
   }
