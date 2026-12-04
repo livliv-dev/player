@@ -11,7 +11,7 @@ import type { ChainDef, LayerDef, ModelDef, Tuning } from './puppet'
 export const FORMAT = 'livliv-model', FORMAT_VERSION = 4
 /** the format every model built before v4 has, and exports made until then: read as it is, whatever comes later */
 export const LEGACY_FORMAT = 'livemaker-puppet', LEGACY_VERSION = 3
-export const FEATURES: readonly string[] = ['full_body']
+export const FEATURES: readonly string[] = ['full_body', 'toggles']
 
 /** names by language (BCP 47 tag -> text): an expression's, a layer's */
 export type Labels = Record<string, string>
@@ -199,11 +199,14 @@ function check(m: ModelDef) {
     }
     const what = `layer ${L.id.slice(0, 60)}`
     if (!GROUPS.includes(L.group)) bad(`${what}'s group is not one a player knows`)
-    for (const n of ['role', 'clip', 'param'] as const) if (L[n] != null && typeof L[n] !== 'string') bad(`${what}'s ${n} is not text`)
+    for (const n of ['role', 'clip', 'param', 'toggle', 'toggle_group'] as const) if (L[n] != null && typeof L[n] !== 'string') bad(`${what}'s ${n} is not text`)
+    if (L.toggle != null && (!L.toggle.length || L.toggle.length > 64)) bad(`${what}'s toggle is not a valid id`)
+    if (L.toggle_group != null && (!L.toggle_group.length || L.toggle_group.length > 64)) bad(`${what}'s toggle_group is not a valid id`)
+    if (L.toggle_default != null && typeof L.toggle_default !== 'boolean') bad(`${what}'s toggle_default is not a boolean`)
     if (L.visemes != null && !(Array.isArray(L.visemes) && L.visemes.every((v) => typeof v === 'string'))) bad(`${what}'s visemes are not text`)
     sane(L.depth, `${what}'s depth`); sane(L.fall, `${what}'s fall`); sane(L.fall_end, `${what}'s fall_end`)
     nums(L.pivot, 2, 2, `${what}'s pivot`); nums(L.range, 2, 2, `${what}'s range`); nums(L.rigid, 2, 2, `${what}'s rigid`)
-    weights(L.blush, `${what}'s blush`); weights(L.show, `${what}'s show`); weights(L.hide, `${what}'s hide`)
+    weights(L.blush, `${what}'s blush`); weights(L.show, `${what}'s show`); weights(L.hide, `${what}'s hide`); weights(L.toggle_show, `${what}'s toggle_show`)
     // what its mesh will cost, by its box alone: a 1 x 1 picture stretched over a big box was a 150 000 vertex layer
     const bones = list(L.bones, LIMITS.chains, `${what}'s bones`)
     if (new Set(bones).size !== bones.length) bad(`${what} names a chain twice`)

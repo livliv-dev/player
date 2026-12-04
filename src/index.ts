@@ -6,15 +6,15 @@ import type { AnchorName, AttachmentAnchor } from './anchors'
 export type { AnchorName, AttachmentAnchor } from './anchors'
 import { langOf, pickLabel, readModel, type Labels, type ModelMeta } from './runtime/format'
 import { ownTuning } from './runtime/params'
-import { BLINK_HOLD, FORMAT, FORMAT_VERSION, LEGACY_FORMAT, PARAM_RANGES, Puppet, defaultParams, loadBlob, type KeyformFile, type ModelDef, type Params, type Tuning } from './runtime/puppet'
+import { BLINK_HOLD, FORMAT, FORMAT_VERSION, LEGACY_FORMAT, PARAM_RANGES, Puppet, TOGGLE_FADE, defaultParams, loadBlob, type KeyformFile, type ModelDef, type Params, type ToggleInfo, type Tuning } from './runtime/puppet'
 import { LivLivError, PlayerBase, aborted, contextGone, readBody, setFrameHooks, type LivLivErrorCode, type LoadJob, type LoadOptions, type PlayerOptions } from './base'
 import { packageModelJson } from './files'
 import { Mark } from './mark'
 import { claimCanvas } from './release'
 import { ZIP_LIMITS, isZip, unzip } from './zip'
 
-export { FORMAT, FORMAT_VERSION, LEGACY_FORMAT, PARAM_RANGES, defaultParams }
-export type { Labels, ModelDef, ModelMeta, Params, Tuning }
+export { FORMAT, FORMAT_VERSION, LEGACY_FORMAT, PARAM_RANGES, TOGGLE_FADE, defaultParams }
+export type { Labels, ModelDef, ModelMeta, Params, ToggleInfo, Tuning }
 export { modelFiles, packageModelJson } from './files'
 export { LivLivError }
 export type { ParameterProfile, ParameterSample, ParameterRule } from './profile'
@@ -52,6 +52,8 @@ export interface ModelInfo {
    *  `tuning.parts` scales their motion, and partsEar, partsCheek, partsMass each kind's. Players up to 0.6.1 do not set
    *  it, so a page that runs on several versions can ask it before offering those settings */
   parts?: { id: string; kind: string }[]
+  /** optional toggle slots declared by the model's layers (LayerDef.toggle), empty when none */
+  toggles?: ToggleInfo[]
 }
 
 /** the build's smile on a model whose list was never written (packages from before 2026-10) */
@@ -202,7 +204,7 @@ export class Player extends PlayerBase<ModelInfo> {
         const all = labels || { [langOf(label)]: label }
         return { id, label: pickLabel(all, this.lang, id), labels: all, ...(key && /^[1-9]$/.test(key) ? { hotkey: key } : {}) }
       }),
-      watermark: m.watermark ?? null, meta: m.meta ?? null, parts: p.parts,
+      watermark: m.watermark ?? null, meta: m.meta ?? null, parts: p.parts, toggles: p.toggles,
     }
     // v4 says which mark it is; before it the text "LivLiv" meant the logo
     const kind = m.meta ? m.meta.watermark?.kind ?? 'none' : m.watermark === 'LivLiv' ? 'livliv' : m.watermark ? 'text' : 'none'
@@ -213,7 +215,14 @@ export class Player extends PlayerBase<ModelInfo> {
     return this.info
   }
 
-  /** The head or torso as drawn in the last frame, including view, action and body motion. */
+  /** Snapshot of all toggle slots on the loaded model (empty before load or after dispose). */
+  get toggles(): ToggleInfo[] { return this.info && !this.disposed ? this.puppet.toggles : [] }
+  /** Switch a toggle slot on or off (smooth 180 ms fade, orthogonal to setExpression(), enforces toggle_group). */
+  setToggle(id: string, on: boolean): boolean { return this.info && !this.disposed ? this.puppet.setToggle(id, on) : false }
+  /** Apply a map of toggle states in one call (turns off first, then on respecting toggle_group). */
+  applyOutfit(map: Record<string, boolean>) { if (this.info && !this.disposed) this.puppet.applyOutfit(map) }
+
+  /** A rendered attachment point ('head', 'body', 'eyes', or 'crown') as drawn in the last frame. */
   getAnchor(name: AnchorName): AttachmentAnchor | null { return this.info && !this.disposed ? this.puppet.anchor(name) : null }
 
   /** @internal */

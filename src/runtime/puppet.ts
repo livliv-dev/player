@@ -57,6 +57,15 @@ export interface LayerDef {
   /** shown only with these expressions (opacity: weight x the expression, summed, at most 1) / faded out by them: a
    *  drooping ahoge drawn for sad in place of the upright one */
   show?: Record<string, number>; hide?: Record<string, number>
+  /** optional toggle slot id (format 4.4): switched by setToggle() / applyOutfit(), orthogonal to expressions.
+   *  Layers that must stay hidden on pre-0.7 players also carry `show: { "tg:<id>": 1 }` */
+  toggle?: string
+  /** optional mutual-exclusivity group for `toggle`: turning on one toggle in the group turns off the others */
+  toggle_group?: string
+  /** initial toggle state on load (true when omitted; at most one default-on per toggle_group) */
+  toggle_default?: boolean
+  /** optional expression weights multiplied with `toggle` (kept out of `show` so pre-0.7 players hide the layer even while that expression shows) */
+  toggle_show?: Record<string, number>
   /** front hair: how far out from the head's centre (share of the head ellipse) its depth stays whole before fading to
    *  none at the outline; 0.55 when missing. Deep bangs need it smaller, or their side edge slides over the hair behind */
   fall?: number
@@ -71,6 +80,11 @@ type Box = [number, number, number, number]
  *  ModelDef, the v3 shape */
 export { FORMAT, FORMAT_VERSION, LEGACY_FORMAT, readModel } from './format'
 /** a model as the runtime draws it: model.json v3 as it is, or v4 lowered to it (format.ts readModel) */
+/** fade duration for a toggle layer switching on or off (s) */
+export const TOGGLE_FADE = 0.18
+/** snapshot of one toggle slot on the loaded model */
+export interface ToggleInfo { id: string; group: string | null; on: boolean; defaultOn: boolean }
+
 export interface ModelDef {
   format: string; version: number; name: string; canvas: [number, number]
   anchors: {
@@ -588,6 +602,11 @@ export class Puppet {
   expr: Record<string, number> = {}
   /** displayed smile: eases toward params.smile so switching it never pops */
   smileShown = 0
+  /** toggle slots declared by the loaded model's layers (LayerDef.toggle), orthogonal to expressions */
+  private toggleDefs: { id: string; group: string | null; defaultOn: boolean }[] = []
+  private toggleById = new Map<string, { id: string; group: string | null; defaultOn: boolean }>()
+  private toggleTarget: Record<string, number> = {}
+  private toggleShown: Record<string, number> = {}
   /** mouth frame shown (0 the picture's own mouth, 1 half, 2 open, then round / wide / shut where the build has them, see vis): follows
    *  mouthOpen and vowel with hysteresis and a minimum hold, and switches at once. Any fade between two different
    *  drawings shows both half transparent (a pale double mouth), and while talking the frames change so often that a
@@ -852,6 +871,11 @@ export class Puppet {
     }
     Object.assign(this, { lastHead: { ...b.lastHead }, drive: { ...b.drive }, body: { ...b.body }, bust: { ...b.bust }, fbm: { ...b.fbm }, sway: { ...b.sway },
       crouch: b.crouch, dip: b.dip, expr: { ...b.expr }, smileShown: b.smileShown })
+    if (this.toggleDefs?.length && b.toggleTarget) {
+      for (const def of this.toggleDefs) {
+        if (def.id in b.toggleTarget) { this.toggleTarget[def.id] = b.toggleTarget[def.id]; this.toggleShown[def.id] = b.toggleShown?.[def.id] ?? b.toggleTarget[def.id] }
+      }
+    }
     if (this.soft && b.soft) this.soft.carry(b.soft, this.time, partsGains(this.tuning ?? {}).cheek)
     // the touch reaction goes on only onto a model with cheeks (another shows none: what it showed goes at once)
     const cheeks = this.soft?.hasCheeks ?? !!this.soft?.shifts.some((R) => R.kind === 'cheek')
@@ -932,6 +956,7 @@ export class Puppet {
     this.rig = { ...defaultRig(), ...(model.rig || {}), hair: { ...defaultRig().hair, ...(model.rig?.hair || {}) },
       body: { ...defaultRig().body, ...(model.rig?.body || {}), bust: 0 } }
     this.expr = {}
+    this.initToggles(model.layers)
     this.resetMouth(); this.talkLeft = 0
     this.fb = model.anchors.body ? fullBody(model.anchors, model.canvas) : null
     this.cutBottom = !this.fb && model.anchors.bottom_y >= model.canvas[1] - 4
@@ -1391,10 +1416,91 @@ export class Puppet {
     return w
   }
 
-  /** a layer's opacity from its show / hide expressions (1 without them) */
+  /** collect unique toggle slots declared on layers, enforcing at most one default-on per toggle_group */
+  private initToggles(layers: LayerDef[]) {
+    const defs: { id: string; group: string | null; defaultOn: boolean }[] = []
+    const byId = new Map<string, { id: string; group: string | null; defaultOn: boolean }>()
+    const groupOn = new Set<string>()
+    const target: Record<string, number> = {}, shown: Record<string, number> = {}
+    for (const L of layers) {
+      const id = L.toggle
+      if (!id) continue
+      if (byId.has(id)) continue
+      const group = L.toggle_group || null
+      let defaultOn = L.toggle_default !== false
+      if (defaultOn && group) {
+        if (groupOn.has(group)) defaultOn = false
+        else groupOn.add(group)
+      }
+      const def = { id, group, defaultOn }
+      defs.push(def); byId.set(id, def)
+      const v = defaultOn ? 1 : 0
+      target[id] = v; shown[id] = v
+    }
+    this.toggleDefs = defs; this.toggleById = byId; this.toggleTarget = target; this.toggleShown = shown
+  }
+
+  /** snapshot of all toggle slots declared by the loaded model */
+  get toggles(): ToggleInfo[] {
+    return this.toggleDefs.map((d) => ({ id: d.id, group: d.group, on: (this.toggleTarget[d.id] ?? 0) > 0.5, defaultOn: d.defaultOn }))
+  }
+
+  /** current rendered alpha (0..1) of a toggle slot */
+  toggleAlpha(id: string): number { return this.toggleShown[id] ?? 0 }
+
+  /** switch one toggle slot on or off (enforcing toggle_group exclusivity); returns false if the model has no such slot */
+  setToggle(id: string, on: boolean): boolean {
+    const def = this.toggleById.get(id)
+    if (!def) return false
+    const want = on ? 1 : 0
+    this.toggleTarget[id] = want
+    if (want && def.group) {
+      for (const other of this.toggleDefs) if (other.id !== id && other.group === def.group) this.toggleTarget[other.id] = 0
+    }
+    return true
+  }
+
+  /** apply a batch of toggle states at once (turns off first so group transitions stay deterministic) */
+  applyOutfit(map: Record<string, boolean>) {
+    for (const [id, on] of Object.entries(map)) if (!on) this.setToggle(id, false)
+    for (const [id, on] of Object.entries(map)) if (on) this.setToggle(id, true)
+  }
+
+  private stepToggles(dt: number) {
+    if (!(dt > 0) || !this.toggleDefs.length) return
+    const step = dt / TOGGLE_FADE
+    for (const d of this.toggleDefs) {
+      const target = this.toggleTarget[d.id] ?? 0, cur = this.toggleShown[d.id] ?? 0
+      if (cur === target) continue
+      this.toggleShown[d.id] = Math.abs(target - cur) <= step ? target : cur + Math.sign(target - cur) * step
+    }
+  }
+
+  /** a layer's opacity from its toggle / show / hide weights (1 without them).
+   *  Layers with `toggle` multiply the toggle's smooth alpha by any non-`tg:` show weights, `toggle_show`, and `hide`
+   *  (so `show: { "tg:<id>": 1 }` stays hidden on pre-0.7 players while new players combine toggle x expression) */
   private moodAlpha(d: LayerDef) {
-    const sum = (m?: Record<string, number>) => { let a = 0; for (const [k, v] of Object.entries(m || {})) a += v * this.exprValue(k); return Math.min(1, a) }
-    return (d.show ? sum(d.show) : 1) * (d.hide ? 1 - sum(d.hide) : 1)
+    const sum = (m?: Record<string, number>, skipTg = false) => {
+      let a = 0, n = 0
+      for (const [k, v] of Object.entries(m || {})) {
+        if (skipTg && k.startsWith('tg:')) continue
+        n++; a += v * this.exprValue(k)
+      }
+      return n === 0 && skipTg ? 1 : Math.min(1, Math.max(0, a))
+    }
+    const hideSum = (m?: Record<string, number>) => {
+      let a = 0
+      for (const [k, v] of Object.entries(m || {})) a += v * this.exprValue(k)
+      return Math.min(1, Math.max(0, a))
+    }
+    if (d.toggle) {
+      const ta = this.toggleAlpha(d.toggle)
+      const es = d.show ? sum(d.show, true) : 1
+      const ts = d.toggle_show ? sum(d.toggle_show, false) : 1
+      const hs = d.hide ? 1 - hideSum(d.hide) : 1
+      return ta * es * ts * hs
+    }
+    return (d.show ? sum(d.show, false) : 1) * (d.toggle_show ? sum(d.toggle_show, false) : 1) * (d.hide ? 1 - hideSum(d.hide) : 1)
   }
 
   /** whether render() will draw the layer this frame (deform() skips the rest) */
@@ -1402,7 +1508,7 @@ export class Puppet {
     const d = L.def, role = d.role || ''
     if (this.hidden.has(d.id)) return false
     if (d.group === 'body' ? this.bodyHidden : this.headHidden) return false
-    if ((d.show || d.hide) && this.moodAlpha(d) <= 0.01) return false
+    if ((d.show || d.hide || d.toggle || d.toggle_show) && this.moodAlpha(d) <= 0.01) return false
     if (role === 'expr' || role === 'expr_brows') return this.exprAlpha(d) > 0.01
     if (role.startsWith('lid_')) return 1 - smooth(0.05, 0.35, role === 'lid_L' ? this.params.eyeLOpen : this.params.eyeROpen) > 0.01
     if (role === 'blush') {
@@ -1413,8 +1519,11 @@ export class Puppet {
     return true
   }
 
-  /** an expression's weight as shown (smile eases, the others are set by the page) */
-  private exprValue(param: string) { return this.exprOf(param) }
+  /** an expression's weight as shown (smile eases, `tg:<id>` reads a toggle slot, the others are set by the page) */
+  private exprValue(param: string) {
+    if (param.startsWith('tg:')) return this.toggleAlpha(param.slice(3))
+    return this.exprOf(param)
+  }
 
   /** every chain one step: verlet rope pulled toward its drawn shape (counter-turned by the tilt as far as it hangs,
    *  bent by expressions, swayed by wind), thrown by its root's acceleration, its segments kept at length */
@@ -1836,6 +1945,7 @@ export class Puppet {
     this.time += dt
     const P = this.params
     this.smileShown += (P.smile - this.smileShown) * Math.min(1, dt * 7)
+    this.stepToggles(dt)
     this.stepMouth(dt)
     // inputs never leave their range (webcam yaw can overshoot); the rig maps the range to a modest turn
     for (const k of ['angleX', 'angleY', 'angleZ'] as const) P[k] = Math.max(PARAM_RANGES[k][0], Math.min(PARAM_RANGES[k][1], P[k]))
@@ -2460,7 +2570,7 @@ export class Puppet {
         }
         continue
       }
-      const ma = d.show || d.hide ? this.moodAlpha(d) : 1
+      const ma = d.show || d.hide || d.toggle || d.toggle_show ? this.moodAlpha(d) : 1
       if (ma > 0.01) this.drawLayer(L, L.tex, ma)
     }
     if (deferred) drawMouth(deferred)
@@ -2472,20 +2582,37 @@ export class Puppet {
   anchor(name: AnchorName): AttachmentAnchor | null {
     if (!this.model || this.anchorModel !== this.model) return null
     const A = this.model.anchors, P = this.params, h = A.head
-    const x = name === 'head' ? h.cx : A.chest?.cx ?? h.cx
-    const y = name === 'head' ? h.cy : A.chest?.cy ?? (A.neck_y + (this.fb ? this.fb.hy : A.bottom_y)) / 2
-    const radius = name === 'head' ? h.rx : h.rx * 1.5
+    const isBody = name === 'body'
     const neck: [number, number] = [0, 0]
-    if (name === 'head') this.bodyOffset(h.cx, A.neck_y, P, neck)
-    const point = (x: number): [number, number] => {
+    if (!isBody) this.bodyOffset(h.cx, A.neck_y, P, neck)
+    const point = (px: number, py: number): [number, number] => {
       const out: [number, number] = [0, 0]
-      if (name === 'head') { this.headXform(x, y, 0, P, out); out[0] += neck[0]; out[1] += neck[1] }
-      else { this.bodyOffset(x, y, P, out); out[0] += x; out[1] += y }
+      if (!isBody) { this.headXform(px, py, 0, P, out); out[0] += neck[0]; out[1] += neck[1] }
+      else { this.bodyOffset(px, py, P, out); out[0] += px; out[1] += py }
       const [sx, sy, ox, oy] = this.lastView
       return [(out[0] * sx + ox + 1) / 2, (out[1] * sy + oy + 1) / 2]
     }
     const [, , , , w, height] = this.lastView
-    return projectedAnchor(point(x), point(x + radius), height / w)
+    if (name === 'eyes') {
+      const eyes = A.eyes
+      if (!eyes?.length) return null
+      if (eyes.length >= 2) {
+        const sorted = eyes.slice(0, 2).sort((a, b) => (a[0] + a[2]) - (b[0] + b[2]))
+        const lx = (sorted[0][0] + sorted[0][2]) / 2, ly = (sorted[0][1] + sorted[0][3]) / 2
+        const rx = (sorted[1][0] + sorted[1][2]) / 2, ry = (sorted[1][1] + sorted[1][3]) / 2
+        return projectedAnchor(point((lx + rx) / 2, (ly + ry) / 2), point(rx, ry), height / w)
+      }
+      const e = eyes[0], cx = (e[0] + e[2]) / 2, cy = (e[1] + e[3]) / 2
+      return projectedAnchor(point(cx, cy), point(e[2], cy), height / w)
+    }
+    if (name === 'crown') {
+      const cy = Math.max(A.top_y, Math.min(h.cy - h.ry, A.hair_root_y))
+      return projectedAnchor(point(h.cx, cy), point(h.cx + h.rx, cy), height / w)
+    }
+    const x = name === 'head' ? h.cx : A.chest?.cx ?? h.cx
+    const y = name === 'head' ? h.cy : A.chest?.cy ?? (A.neck_y + (this.fb ? this.fb.hy : A.bottom_y)) / 2
+    const radius = name === 'head' ? h.rx : h.rx * 1.5
+    return projectedAnchor(point(x, y), point(x + radius, y), height / w)
   }
 
   /** a point on the canvas (CSS px from its top-left) in model px, as the last frame drew it */

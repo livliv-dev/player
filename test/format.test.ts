@@ -16,7 +16,7 @@ const v3 = () => ({
 test('the constants', () => {
   assert.equal(FORMAT, 'livliv-model')
   assert.equal(FORMAT_VERSION, 4)
-  assert.deepEqual(FEATURES, ['full_body'])
+  assert.deepEqual(FEATURES, ['full_body', 'toggles'])
 })
 
 test('v3 is read as it is: the same object, untouched', () => {
