@@ -6,7 +6,7 @@ import type { AnchorName, AttachmentAnchor } from './anchors'
 export type { AnchorName, AttachmentAnchor } from './anchors'
 import { langOf, pickLabel, readModel, type Labels, type ModelMeta } from './runtime/format'
 import { ownTuning } from './runtime/params'
-import { BLINK_HOLD, FORMAT, FORMAT_VERSION, LEGACY_FORMAT, PARAM_RANGES, Puppet, TOGGLE_FADE, defaultParams, loadBlob, type KeyformFile, type ModelDef, type Params, type ToggleInfo, type Tuning } from './runtime/puppet'
+import { BLINK_HOLD, FORMAT, FORMAT_VERSION, LEGACY_FORMAT, PARAM_RANGES, Puppet, TOGGLE_FADE, defaultParams, loadBlob, type BrowStyle, type KeyformFile, type ModelDef, type Params, type ToggleInfo, type Tuning } from './runtime/puppet'
 import { LivLivError, PlayerBase, aborted, contextGone, readBody, setFrameHooks, type LivLivErrorCode, type LoadJob, type LoadOptions, type PlayerOptions } from './base'
 import { packageModelJson } from './files'
 import { Mark } from './mark'
@@ -14,7 +14,7 @@ import { claimCanvas } from './release'
 import { ZIP_LIMITS, isZip, unzip } from './zip'
 
 export { FORMAT, FORMAT_VERSION, LEGACY_FORMAT, PARAM_RANGES, TOGGLE_FADE, defaultParams }
-export type { Labels, ModelDef, ModelMeta, Params, ToggleInfo, Tuning }
+export type { BrowStyle, Labels, ModelDef, ModelMeta, Params, ToggleInfo, Tuning }
 export { modelFiles, packageModelJson } from './files'
 export { LivLivError }
 export type { ParameterProfile, ParameterSample, ParameterRule } from './profile'
@@ -221,6 +221,13 @@ export class Player extends PlayerBase<ModelInfo> {
   setToggle(id: string, on: boolean): boolean { return this.info && !this.disposed ? this.puppet.setToggle(id, on) : false }
   /** Apply a map of toggle states in one call (turns off first, then on respecting toggle_group). */
   applyOutfit(map: Record<string, boolean>) { if (this.info && !this.disposed) this.puppet.applyOutfit(map) }
+
+  /** Current brow style (over_bangs_alpha / 3-point curve), or null when default. */
+  get browStyle(): BrowStyle | null { return this.info && !this.disposed ? this.puppet.browStyle : null }
+  /** Live-update brow transparency / 3-point curve shaping (null resets to default). */
+  setBrowStyle(style: BrowStyle | null) { if (this.info && !this.disposed) this.puppet.setBrowStyle(style) }
+  /** Whether the loaded model supports 3-point curved brow shaping (anchors.brow_lines present). */
+  get hasBrowLines(): boolean { return this.info && !this.disposed ? this.puppet.hasBrowLines : false }
 
   /** A rendered attachment point ('head', 'body', 'eyes', or 'crown') as drawn in the last frame. */
   getAnchor(name: AnchorName): AttachmentAnchor | null { return this.info && !this.disposed ? this.puppet.anchor(name) : null }

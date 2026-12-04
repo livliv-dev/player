@@ -84,6 +84,28 @@ export { FORMAT, FORMAT_VERSION, LEGACY_FORMAT, readModel } from './format'
 export const TOGGLE_FADE = 0.18
 /** snapshot of one toggle slot on the loaded model */
 export interface ToggleInfo { id: string; group: string | null; on: boolean; defaultOn: boolean }
+/** optional brow rendering & 3-point curve shaping (format 4.4):
+ *  - `over_bangs_alpha`: opacity of neutral `brows` over the bangs (0..1; 1 = opaque default, leaves expr_brows/brow_tex intact)
+ *  - `curve`: [inner, mid, outer] signed shaping weights (-1..1; applied only on models with anchors.brow_lines, 0 at rest) */
+export interface BrowStyle { over_bangs_alpha?: number; curve?: [number, number, number] }
+
+function sanitizeBrowStyle(s: BrowStyle | null | undefined): BrowStyle | null {
+  if (!s || typeof s !== 'object') return null
+  const out: BrowStyle = {}
+  if (typeof s.over_bangs_alpha === 'number' && Number.isFinite(s.over_bangs_alpha)) {
+    const a = Math.min(1, Math.max(0, s.over_bangs_alpha))
+    if (a < 1) out.over_bangs_alpha = a
+  }
+  if (Array.isArray(s.curve) && s.curve.length === 3 && s.curve.every((v) => typeof v === 'number' && Number.isFinite(v))) {
+    const c: [number, number, number] = [
+      Math.min(1, Math.max(-1, s.curve[0])),
+      Math.min(1, Math.max(-1, s.curve[1])),
+      Math.min(1, Math.max(-1, s.curve[2])),
+    ]
+    if (c[0] !== 0 || c[1] !== 0 || c[2] !== 0) out.curve = c
+  }
+  return out.over_bangs_alpha !== undefined || out.curve !== undefined ? out : null
+}
 
 export interface ModelDef {
   format: string; version: number; name: string; canvas: [number, number]
@@ -108,6 +130,8 @@ export interface ModelDef {
   }
   layers: LayerDef[]
   tuning?: Partial<Tuning>
+  /** optional brow transparency over bangs & 3-point curved brow shaping (format 4.4; ignored by pre-0.7 players) */
+  brow_style?: BrowStyle
   /** labels: every language's name (v4), label the one picked for this page */
   expressions?: { id: string; label: string; labels?: Labels; key?: string }[]
   /** class.input: what the build saw in the picture, read by lidCurveFits */
@@ -261,7 +285,7 @@ interface GLLayer {
   /** how much the vertex rests on the body (hair layers only): the body's coverage there, from the neck down, 0 in the bangs;
    *  the head's weight is wHead x (1 - hairRest x wHold) */
   wHold?: Float32Array
-  wBrow: Float32Array; browSide: Int8Array; wJaw: Float32Array
+  wBrow: Float32Array; browSide: Int8Array; browU: Float32Array; wJaw: Float32Array
   /** the most the brow field moves each vertex (model px; Infinity: no cap), from brow_lines' cap */
   browCap: Float32Array
   /** body (neckFollow): how much of the head's roll each vertex takes about the neck */
@@ -277,6 +301,8 @@ interface GLLayer {
   pivY?: Float32Array
   /** iris (lidCurve): that height at the iris's centre, where irisLid's drop is measured */
   pivC?: number
+  /** shine_*: sibling iris_* layer on the same eye, so half-blink lid drop and soft mask stay locked onto the iris */
+  irisRef?: GLLayer
   /** iris: how far it sits off its eye patch this frame (model px, at most 1): 0 at rest, where the stencil cuts it as
    *  always; above it the soft mask takes over (softIris). Eye patch: the channel of the mask texture its whites
    *  were drawn into this frame, -1 none (the stencil) */
@@ -607,6 +633,11 @@ export class Puppet {
   private toggleById = new Map<string, { id: string; group: string | null; defaultOn: boolean }>()
   private toggleTarget: Record<string, number> = {}
   private toggleShown: Record<string, number> = {}
+  /** brow transparency & 3-point curve shaping (model.brow_style or setBrowStyle()) */
+  private _browStyle: BrowStyle | null = null
+  /** eyelash end-of-blink damped spring state (only active when lidCurve fits & tuning.lashBounce > 0; 0 at rest) */
+  private lash = { l: 0, lv: 0, prevL: 1, shutL: false, r: 0, rv: 0, prevR: 1, shutR: false }
+  private lidCurveActive = false
   /** mouth frame shown (0 the picture's own mouth, 1 half, 2 open, then round / wide / shut where the build has them, see vis): follows
    *  mouthOpen and vowel with hysteresis and a minimum hold, and switches at once. Any fade between two different
    *  drawings shows both half transparent (a pale double mouth), and while talking the frames change so often that a
@@ -870,7 +901,7 @@ export class Puppet {
       C.W = [...o.W]; C.V = [...o.V]; C.acc = [...o.acc]; C.rho = o.rho; C.started = o.started; C.moving = o.moving; C.phase = o.phase
     }
     Object.assign(this, { lastHead: { ...b.lastHead }, drive: { ...b.drive }, body: { ...b.body }, bust: { ...b.bust }, fbm: { ...b.fbm }, sway: { ...b.sway },
-      crouch: b.crouch, dip: b.dip, expr: { ...b.expr }, smileShown: b.smileShown })
+      crouch: b.crouch, dip: b.dip, expr: { ...b.expr }, smileShown: b.smileShown, lash: b.lash ? { ...b.lash } : { l: 0, lv: 0, prevL: 1, shutL: false, r: 0, rv: 0, prevR: 1, shutR: false } })
     if (this.toggleDefs?.length && b.toggleTarget) {
       for (const def of this.toggleDefs) {
         if (def.id in b.toggleTarget) { this.toggleTarget[def.id] = b.toggleTarget[def.id]; this.toggleShown[def.id] = b.toggleShown?.[def.id] ?? b.toggleTarget[def.id] }
@@ -937,11 +968,19 @@ export class Puppet {
         if (n) this.nasal[side] = n
       })
     }
+    // link each shine_* layer to its sibling iris_* layer so half-blink drop and soft eye mask stay pixel-locked
+    for (const side of ['L', 'R']) {
+      const irisL = this.layers.find((L) => L.def.role === `iris_${side}`)
+      if (!irisL) continue
+      for (const L of this.layers) if (L.def.role === `shine_${side}`) L.irisRef = irisL
+    }
+    this.lidCurveActive = false
     if (this.lidCurve && lidCurveFits(model)) {
       for (const side of ['L', 'R']) {
         const i = model.layers.findIndex((L) => L.role === `lid_${side}`)
         const line = i >= 0 ? closedLashLine(imgs[i].main, model.layers[i]) : null
         if (!line) continue  // no lash found: the single pivot, as before
+        this.lidCurveActive = true
         for (const L of this.layers) {
           if (L.def.role !== `eye_${side}` && L.def.role !== `iris_${side}` && L.def.role !== `shine_${side}`) continue
           L.pivY = new Float32Array(L.rest.length / 2)
@@ -950,6 +989,7 @@ export class Puppet {
         }
       }
     }
+    this._browStyle = sanitizeBrowStyle(model.brow_style)
     this.tuning = ownTuning(model)
     // the chest spring (rig.body.bust) is off for every model, as on livliv.ai: a value saved in a model is not applied.
     // Breathing stays, with the chest lift every other figure has
@@ -1157,7 +1197,7 @@ export class Puppet {
     const rest = new Float32Array(pos)
     const wHead = new Float32Array(n), wPhys1 = new Float32Array(n), wPhys2 = new Float32Array(n), wSway = new Float32Array(n)
     const wHold = this.bodyCover && L.group !== 'head' && L.group !== 'body' ? new Float32Array(n) : undefined
-    const dep = new Float32Array(n), wBrow = new Float32Array(n), browSide = new Int8Array(n).fill(-1), wFront = new Float32Array(n)
+    const dep = new Float32Array(n), wBrow = new Float32Array(n), browSide = new Int8Array(n).fill(-1), browU = new Float32Array(n), wFront = new Float32Array(n)
     const browCap = new Float32Array(n).fill(Infinity)
     const wJaw = new Float32Array(n)
     const wNeck = this.neckFollow > 0 && L.group === 'body' ? new Float32Array(n) : undefined
@@ -1279,7 +1319,11 @@ export class Puppet {
           const line = A.brow_lines?.[side]
           if (!b || !line) return
           const w = browWeight(b, line, x, y)
-          if (w > wBrow[i]) { wBrow[i] = w; browSide[i] = side; browCap[i] = line.cap ? interp(line.x, line.cap, x) : Infinity }
+          if (w > wBrow[i]) {
+            wBrow[i] = w; browSide[i] = side; browCap[i] = line.cap ? interp(line.x, line.cap, x) : Infinity
+            const bw = Math.max(1e-3, b[2] - b[0]), rawU = Math.min(1, Math.max(0, (x - b[0]) / bw))
+            browU[i] = (b[0] + b[2]) * 0.5 < A.head.cx ? 1 - rawU : rawU
+          }
         })
       }
     }
@@ -1317,7 +1361,7 @@ export class Puppet {
     return {
       def: L, tex, frames: frameTex, mask: maskTex, talk: talkTex, browTex,
       vao, pos: pb, uvs: ub, tris: ib, count: idx.length, rest, out: new Float32Array(rest.length), tri, tw: img.naturalWidth || img.width, th: img.naturalHeight || img.height,
-      wHead, wPhys1, wPhys2, wSway, wHold, dep, wBrow, browSide, browCap, wFront, wJaw, wNeck, wTwist, fol, folB, alt,
+      wHead, wPhys1, wPhys2, wSway, wHold, dep, wBrow, browSide, browU, browCap, wFront, wJaw, wNeck, wTwist, fol, folB, alt,
       outB: folB ? new Float32Array(rest.length) : undefined, stencilRef: 0, soft: 0, maskCh: -1, skin, altSkin,
     }
   }
@@ -1464,6 +1508,57 @@ export class Puppet {
   applyOutfit(map: Record<string, boolean>) {
     for (const [id, on] of Object.entries(map)) if (!on) this.setToggle(id, false)
     for (const [id, on] of Object.entries(map)) if (on) this.setToggle(id, true)
+  }
+
+  /** current brow style (transparency over bangs & 3-point curve), or null when default */
+  get browStyle(): BrowStyle | null {
+    return this._browStyle ? { ...this._browStyle, ...(this._browStyle.curve ? { curve: [...this._browStyle.curve] as [number, number, number] } : {}) } : null
+  }
+  /** live-update brow transparency / 3-point curve (null resets to default) */
+  setBrowStyle(style: BrowStyle | null) { this._browStyle = sanitizeBrowStyle(style) }
+  /** whether the loaded model has anchors.brow_lines (required for 3-point curved brow shaping) */
+  get hasBrowLines(): boolean { return !!this.model?.anchors?.brow_lines?.some(Boolean) }
+
+  /** detect rapid blink-open completion once per frame to kick the eyelash end-of-blink damped spring */
+  private triggerLash(dt: number) {
+    const g = this.tuning.lashBounce
+    const gain = typeof g === 'number' && Number.isFinite(g) && g >= 0 ? Math.min(1.5, g) : 1
+    if (!this.lidCurveActive || gain <= 0 || !(dt > 0)) {
+      this.lash.l = 0; this.lash.lv = 0; this.lash.r = 0; this.lash.rv = 0
+      this.lash.prevL = this.params.eyeLOpen; this.lash.prevR = this.params.eyeROpen
+      if (!this.lidCurveActive || gain <= 0) { this.lash.shutL = false; this.lash.shutR = false }
+      return
+    }
+    const P = this.params, L = this.lash, inv = 1 / Math.max(dt, 1e-4)
+    const kick = (open: number, prev: number, shut: boolean): [number, boolean] => {
+      let s = shut
+      if (open < 0.35) s = true
+      const dOpen = (open - prev) * inv
+      if (s && open >= 0.85 && prev < 0.85 && dOpen > 1.2) {
+        return [Math.min(1, Math.max(0.45, dOpen / 8.5)) * 3.4 * gain * this.physicsScale, false]
+      }
+      if (open >= 0.95) s = false
+      return [0, s]
+    }
+    const [kl, sl] = kick(P.eyeLOpen, L.prevL, L.shutL)
+    const [kr, sr] = kick(P.eyeROpen, L.prevR, L.shutR)
+    L.lv += kl; L.shutL = sl; L.prevL = P.eyeLOpen
+    L.rv += kr; L.shutR = sr; L.prevR = P.eyeROpen
+  }
+
+  private stepLash(dt: number) {
+    const L = this.lash
+    if (L.l === 0 && L.lv === 0 && L.r === 0 && L.rv === 0) return
+    const w = 2 * Math.PI * 8.5, w2 = w * w, c = 2 * 0.42 * w
+    const step = (x: number, v: number): [number, number] => {
+      if (x === 0 && v === 0) return [0, 0]
+      const nv = v + (-w2 * x - c * v) * dt
+      const nx = Math.max(-0.04, Math.min(0.07, x + nv * dt))
+      if (Math.abs(nx) < 1e-4 && Math.abs(nv) < 1e-3) return [0, 0]
+      return [nx, nv]
+    }
+    ;[L.l, L.lv] = step(L.l, L.lv)
+    ;[L.r, L.rv] = step(L.r, L.rv)
   }
 
   private stepToggles(dt: number) {
@@ -1947,6 +2042,7 @@ export class Puppet {
     this.smileShown += (P.smile - this.smileShown) * Math.min(1, dt * 7)
     this.stepToggles(dt)
     this.stepMouth(dt)
+    this.triggerLash(dt)
     // inputs never leave their range (webcam yaw can overshoot); the rig maps the range to a modest turn
     for (const k of ['angleX', 'angleY', 'angleZ'] as const) P[k] = Math.max(PARAM_RANGES[k][0], Math.min(PARAM_RANGES[k][1], P[k]))
     const steps = Math.max(1, Math.ceil(dt / (1 / 120))) // sub-step physics for stability
@@ -1958,6 +2054,7 @@ export class Puppet {
     for (let i = 0; i < steps; i++) {
       const subDt = dt / steps, t = this.time - dt + (i + 1) * subDt
       this.stepBody(subDt); this.stepPhysics(subDt); this.stepChains(subDt)
+      if (dt > 0) this.stepLash(subDt)
       if (soft?.turns.length) this.stepSoft(subDt, t, gains!.ear)
       if (this.fb) this.stepFb(subDt)
       if (soft?.shifts.length) this.stepShift(subDt, t, gains!.cheek, gains!.mass)
@@ -2046,6 +2143,8 @@ export class Puppet {
       softC = Math.cos(roll); softS = Math.sin(roll)
       if (!this.kfOff) this.softRoll = [softC, softS]
     }
+    const browCurve = !this.kfOff ? this._browStyle?.curve : undefined
+    const hasBrowCurve = !!browCurve && (browCurve[0] !== 0 || browCurve[1] !== 0 || browCurve[2] !== 0)
     for (const L of this.layers) {
       this.fbParts = !!this.fb && L.def.group === 'body'
       // a layer not drawn this frame (an expression that is off, closed lashes on an open eye) is not moved either;
@@ -2061,10 +2160,11 @@ export class Puppet {
       const open = eyeSide === 'L' ? P.eyeLOpen : eyeSide === 'R' ? P.eyeROpen : 1
       const squash = 0.12 + 0.88 * open
       const iris = role.startsWith('iris_')
+      const shine = role.startsWith('shine_')
       let ix = 0, iy = 0
       if (iris && d.range) { ix = P.eyeBallX * d.range[0] * gz; iy = -P.eyeBallY * d.range[1] * gz }
       // (a model with swinging chains: its highlights follow the gaze too)
-      if (this.chained && role.startsWith('shine_') && d.range) { ix = P.eyeBallX * d.range[0] * gz; iy = -P.eyeBallY * d.range[1] * gz }
+      if (this.chained && shine && d.range) { ix = P.eyeBallX * d.range[0] * gz; iy = -P.eyeBallY * d.range[1] * gz }
       // irisNasal: past its room toward the nose the inner edge stays put and the far edge travels on (at a
       // vertex the shift is nx + nk * its rest x); the eye's highlights go with it
       let nx = ix, nk = 0
@@ -2074,13 +2174,22 @@ export class Puppet {
         nk = -(far - nz.room) / nz.w; nx = nz.sign * nz.room - nk * nz.inner
       }
       // irisLid: an iris with gaze travel drops a little (irisDrop of the way the squash moves its centre) and
-      // squashes only below the line its patch squashes toward; above it the closing lid, the squashed whites, covers it
+      // squashes only below the line its patch squashes toward; above it the closing lid, the squashed whites, covers it.
+      // shine_* layers on the same eye inherit the sibling iris's exact drop & lid-clip tracking so highlights stay locked
+      // to the iris during half-blinks (at open = 1, 1 - squash = 0 -> Rest frame is bit-for-bit identical)
       const lidIris = iris && this.irisLid && !!d.pivot && !!d.range && (d.range[0] > 0 || d.range[1] > 0)
+      const sib = shine ? L.irisRef : undefined, sibD = sib?.def
+      const lidShine = shine && this.irisLid && !!d.pivot && !!sibD && !!sibD.pivot && !!sibD.range && (sibD.range[0] > 0 || sibD.range[1] > 0)
+      const lidTrack = lidIris || lidShine
       if (lidIris) iy += this.irisDrop * (1 - squash) * ((L.pivC ?? d.pivot![1]) - (d.y + d.h / 2))
+      else if (lidShine) iy += this.irisDrop * (1 - squash) * ((sib!.pivC ?? sibD!.pivot![1]) - (sibD!.y + sibD!.h / 2))
       // how far it sits off its eye patch: a glance, and the lid's travel over it
       if (iris) L.soft = Math.min(1, Math.hypot(ix, iy) + (lidIris ? (1 - squash) * d.h / 2 : 0))
+      else if (shine && sib) L.soft = sib.soft
+      // eyelash end-of-blink damped overshoot on upper lid (y < py) of lidCurve eye_* layers; strictly 0 at rest
+      const lashOff = !this.kfOff && role.startsWith('eye_') && L.pivY ? (eyeSide === 'L' ? this.lash.l : eyeSide === 'R' ? this.lash.r : 0) : 0
       // highlights breathe a little and now and then sparkle (a quick swell), each eye on its own phase (chained models)
-      const tw = this.chained && role.startsWith('shine_') ? twinkle(this.time + (eyeSide === 'R' ? 1.3 : 0)) : 1
+      const tw = this.chained && shine ? twinkle(this.time + (eyeSide === 'R' ? 1.3 : 0)) : 1
       const tcx = d.x + d.w / 2, tcy = d.y + d.h / 2
       // a layer hanging from one point: where the head puts that point, turned with the head's roll
       let rgx = 0, rgy = 0
@@ -2092,10 +2201,18 @@ export class Puppet {
         if (isEye && d.pivot) {
           const py = L.pivY ? L.pivY[i] : d.pivot[1]
           x += nx + nk * r[2 * i]; y += iy
-          if (!lidIris || y > py) y = py + (y - py) * squash
+          if (!lidTrack || y > py) {
+            const sq = lashOff !== 0 && y < py ? squash + lashOff : squash
+            y = py + (y - py) * sq
+          }
         }
         if (L.browSide[i] >= 0) {  // at most the cap where the brow lies under opaque bangs
-          const v = browLift[L.browSide[i]]
+          let v = browLift[L.browSide[i]]
+          if (hasBrowCurve) {
+            const u = L.browU[i]
+            const c = browCurve![0] * (1 - u) * (1 - 2 * u) + browCurve![1] * 4 * u * (1 - u) + browCurve![2] * u * (2 * u - 1)
+            v += c > 0 ? Math.min(1, c) * liftUp : Math.max(-1, c) * liftDown
+          }
           y -= Math.sign(v) * Math.min(Math.abs(v), L.browCap[i]) * L.wBrow[i]
         }
         if (jawDrop > 0 && L.wJaw[i] > 0) y += jawDrop * L.wJaw[i]
@@ -2511,13 +2628,15 @@ export class Puppet {
         continue
       }
       if (d.id === 'brows') {
-        // an expression patch that redrew the brows (the build marks it) shows its own: a frown and the neutral brows
-        // were both drawn, two pairs of brows on angry / shy. The neutral layer fades out with that expression
+        // an expression patch that redrew the brows (or carries its own brow_tex) shows its own: a frown and the neutral
+        // brows were both drawn, two pairs of brows on angry / shy. The neutral layer fades out with that expression, and
+        // browStyle.over_bangs_alpha optionally softens neutral brows drawn over the bangs without dimming expr_brows/brow_tex
         let fade = 0
         for (const E of this.layers) {
-          if (E.def.role === 'expr' && E.def.brows === 'redrawn' && !this.hidden.has(E.def.id)) fade = Math.max(fade, exprShown(E.def))
+          if (E.def.role === 'expr' && (E.def.brows === 'redrawn' || !!E.browTex) && !this.hidden.has(E.def.id)) fade = Math.max(fade, exprShown(E.def))
         }
-        if (fade < 0.99) this.drawLayer(L, L.tex, 1 - fade)
+        const a = (1 - fade) * (this._browStyle?.over_bangs_alpha ?? 1)
+        if (a > 0.01) this.drawLayer(L, L.tex, a)
         continue
       }
       if (role.startsWith('lid_')) {
@@ -2552,20 +2671,23 @@ export class Puppet {
         continue
       }
       if (role.startsWith('iris_') || role.startsWith('shine_')) {
+        const ma = d.show || d.hide || d.toggle || d.toggle_show ? this.moodAlpha(d) : 1
+        if (ma <= 0.01) continue
         const parent = d.clip ? this.byId.get(d.clip) : undefined
         const open = role.endsWith('_L') ? P.eyeLOpen : P.eyeROpen
+        const alpha = eyeFade(open, this.blinkHandover) * ma
         if (parent && parent.maskCh >= 0) {  // off its patch: times the whites drawn for it this frame (drawMasks)
           const c = parent.maskCh
           gl.uniform1i(this.uMode, 2)
           gl.uniform4f(this.uMaskSel, +(c === 0), +(c === 1), +(c === 2), +(c === 3))
           gl.uniform1f(this.uSoft, L.soft)
-          this.drawLayer(L, L.tex, eyeFade(open, this.blinkHandover))
+          this.drawLayer(L, L.tex, alpha)
           gl.uniform1i(this.uMode, 0)
         } else if (parent && parent.stencilRef) {
           gl.enable(gl.STENCIL_TEST)
           gl.stencilFunc(gl.EQUAL, parent.stencilRef, 0xff)
           gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP)
-          this.drawLayer(L, L.tex, eyeFade(open, this.blinkHandover))
+          this.drawLayer(L, L.tex, alpha)
           gl.disable(gl.STENCIL_TEST)
         }
         continue
@@ -2680,6 +2802,7 @@ export class Puppet {
     this.crouch = 0; this.dip = 0; this.pv.roll = NaN
     this.soft?.reset()
     this.reactFaces = []; this.pressN = 0
+    this.lash = { l: 0, lv: 0, prevL: this.params?.eyeLOpen ?? 1, shutL: false, r: 0, rv: 0, prevR: this.params?.eyeROpen ?? 1, shutR: false }
   }
 
   snapshot(): string { return this.canvas.toDataURL('image/png') }

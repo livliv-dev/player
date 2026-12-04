@@ -25,6 +25,7 @@
     "profile": { "$ref": "#/$defs/profile" },
     "rig": { "$ref": "#/$defs/rig" },
     "tuning": { "$ref": "#/$defs/tuning" },
+    "brow_style": { "$ref": "#/$defs/browStyle" },
     "anchors": { "$ref": "#/$defs/anchors" },
     "expressions": {
       "type": "array", "maxItems": 64, "default": [],
@@ -178,7 +179,28 @@
         "parts": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the soft parts' motion (rig.parts), a factor; more than 2 counts as 2; 0 off, the picture as without them." },
         "parts_ear": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the ears' motion, times parts (the product at most 2); 0 off." },
         "parts_cheek": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the cheeks' give, times parts (the product at most 2); 0 off." },
-        "parts_mass": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the masses' sway, times parts (the product at most 2); 0 off." }
+        "parts_mass": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the masses' sway, times parts (the product at most 2); 0 off." },
+        "lash_bounce": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: eyelash end-of-blink damped bounce on lidCurve models; 0 off, 1 default." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
+    "browStyle": {
+      "type": "object",
+      "description": "4.4: optional brow transparency over bangs and 3-point curve shaping.",
+      "properties": {
+        "over_bangs_alpha": { "type": "number", "minimum": 0, "maximum": 1 },
+        "curve": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "number", "minimum": -1, "maximum": 1 },
+            { "type": "number", "minimum": -1, "maximum": 1 },
+            { "type": "number", "minimum": -1, "maximum": 1 }
+          ],
+          "items": false,
+          "minItems": 3
+        }
       },
       "patternProperties": { "^x-": {} },
       "additionalProperties": false

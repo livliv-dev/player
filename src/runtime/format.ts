@@ -163,7 +163,16 @@ function check(m: ModelDef) {
     nums(line.x, n, n, 'a brow line'); nums(line.bottom ?? [], n, n, 'a brow line'); nums(line.lid ?? [], n, n, 'a brow line')
     if (line.cap != null) nums(line.cap, n, n, 'a brow line')
   }
-  fields(m.tuning, 'turn nod hair blink expr mouth breath hairFront hairBack hairSway hairRest fringe', 'tuning')
+  fields(m.tuning, 'turn nod hair blink expr mouth breath hairFront hairBack hairSway hairRest fringe lashBounce', 'tuning')
+  if (m.brow_style != null) {
+    if (typeof m.brow_style !== 'object' || Array.isArray(m.brow_style)) bad('brow_style is not an object')
+    const bs = m.brow_style as Record<string, unknown>
+    if (bs.over_bangs_alpha != null && (!num(bs.over_bangs_alpha) || bs.over_bangs_alpha < 0 || bs.over_bangs_alpha > 1)) bad('brow_style.over_bangs_alpha is not a number in 0..1')
+    if (bs.curve != null) {
+      nums(bs.curve, 3, 3, 'brow_style.curve')
+      if ((bs.curve as number[]).some((v) => v < -1 || v > 1)) bad('brow_style.curve values must be in -1..1')
+    }
+  }
   const R = m.rig
   fields(R, 'yaw pitch roll bulge bulge_shape hair_limit wind breath sway brow pitch_ease jaw', 'rig')
   nums(R?.bulge_extent, 3, 5, 'rig.bulge_extent'); nums(R?.drift, 2, 2, 'rig.drift'); nums(R?.hair_drive, 3, 3, 'rig.hair_drive')
@@ -229,7 +238,8 @@ interface V4Layer extends Omit<LayerDef, 'name' | 'depth'> { depth?: number; lab
 interface V4 {
   format: string; version: number; name: string; meta: ModelMeta; requires?: string[]; files?: ModelFiles
   canvas: [number, number]; profile?: { id: string; facing?: string; glasses?: boolean }
-  rig?: ModelDef['rig']; tuning?: Partial<Tuning> & { hair_front?: number; hair_back?: number; hair_sway?: number; hair_rest?: number; parts_ear?: number; parts_cheek?: number; parts_mass?: number }
+  rig?: ModelDef['rig']; tuning?: Partial<Tuning> & { hair_front?: number; hair_back?: number; hair_sway?: number; hair_rest?: number; parts_ear?: number; parts_cheek?: number; parts_mass?: number; lash_bounce?: number }
+  brow_style?: ModelDef['brow_style']
   anchors: ModelDef['anchors']; expressions?: { id: string; label: Labels; hotkey?: string }[]; layers: V4Layer[]
 }
 
@@ -250,16 +260,17 @@ function lower(m: V4, lang: string): ModelDef {
     ({ ...L, depth: L.depth ?? 0, name: label ? pickLabel(label, 'en', L.id) : L.id, ...(expression ? { param: expression } : {}) }) as LayerDef)
   let tuning: Partial<Tuning> | undefined
   if (m.tuning) {
-    const { hair_front, hair_back, hair_sway, hair_rest, parts_ear, parts_cheek, parts_mass, ...t } = m.tuning
+    const { hair_front, hair_back, hair_sway, hair_rest, parts_ear, parts_cheek, parts_mass, lash_bounce, ...t } = m.tuning
     tuning = { ...t, ...(hair_front !== undefined ? { hairFront: hair_front } : {}), ...(hair_back !== undefined ? { hairBack: hair_back } : {}),
       ...(hair_sway !== undefined ? { hairSway: hair_sway } : {}), ...(hair_rest !== undefined ? { hairRest: hair_rest } : {}),
       ...(parts_ear !== undefined ? { partsEar: parts_ear } : {}), ...(parts_cheek !== undefined ? { partsCheek: parts_cheek } : {}),
-      ...(parts_mass !== undefined ? { partsMass: parts_mass } : {}) }
+      ...(parts_mass !== undefined ? { partsMass: parts_mass } : {}), ...(lash_bounce !== undefined ? { lashBounce: lash_bounce } : {}) }
   }
   const p = m.profile
   const mark = m.meta?.watermark
   return {
     format: m.format, version: m.version, name: m.name, canvas: m.canvas, anchors: m.anchors, layers, rig: m.rig, tuning,
+    ...(m.brow_style !== undefined ? { brow_style: m.brow_style } : {}),
     // lidCurveFits reads the two things v4 keeps of the classifier's view where v3 kept all of it
     profile: p && { id: p.id, label: '', class: { input: { facing: p.facing, glasses: p.glasses } } },
     expressions: (m.expressions || []).map((e) => ({ id: e.id, label: pickLabel(e.label, lang, e.id), labels: e.label,
