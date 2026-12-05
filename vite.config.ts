@@ -11,7 +11,7 @@ export default defineConfig({
     target: 'es2022',
     minify: true,
     lib: {
-      entry: { index: 'src/index.ts', tracking: 'src/tracking.ts', voice: 'src/voice.ts', body: 'src/body.ts', png: 'src/png.ts', vrm: 'src/vrm.ts',
+      entry: { index: 'src/index.ts', tracking: 'src/tracking.ts', hands: 'src/hands.ts', voice: 'src/voice.ts', body: 'src/body.ts', png: 'src/png.ts', vrm: 'src/vrm.ts',
         runtime: 'src/runtime.ts' },
       formats: ['es'],
     },

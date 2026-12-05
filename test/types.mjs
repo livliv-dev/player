@@ -18,6 +18,7 @@ fs.symlinkSync(root, path.join(dir, 'node_modules', name), 'dir')
 fs.writeFileSync(path.join(dir, 'use.ts'), `
 import { LivLivError, Player, VERSION, modelFiles, packageModelJson, type TouchReaction, type ActionId, type Driver, type Fit, type Frame, type Host, type LivLivErrorCode, type LoadOptions, type LoadProgress, type ModelInfo, type PlaybackPose, type Tuning, type View } from '${name}'
 import { preloadFaceModel, startFaceTracking, TrackingFilter, parameterRule, readTrackingProfile, TRACKING_PARAMETERS, type TrackingParameter, type TrackingProfile, type ParameterRule, type FaceTracking } from '${name}/tracking'
+import { attachHands, createHandSession, computeCloseupView, readHandManifest, HAND_POSES, type HandController, type HandSession, type HandPackManifest, type HandActionId, type HandSnapshot } from '${name}/hands'
 import { createSpeech, startLipSync, type ClipHooks, type LipSync } from '${name}/voice'
 import { BODY_LIMIT, BodyPlayer, LivLivError as FromBody, type Body } from '${name}/body'
 import { PngBody } from '${name}/png'
@@ -33,6 +34,16 @@ const model: Promise<ModelInfo> = player.load('/avatars/sena.livliv')
 const driver: Driver = { update(frame) { frame.add({ angleX: 1 }) } }
 const view: View = player.view
 const tracking: Promise<FaceTracking> = startFaceTracking(player)
+const hands: HandController = attachHands(player, { closeupGate: true, shadow: true })
+const handManifest: HandPackManifest = readHandManifest({ version: 1, kind: 'floating', wrist: [256, 372], cuffEndY: 438, handH: 270, poses: { open: 'a.webp', fist: 'b.webp', peace: 'c.webp', point: 'd.webp' } })
+const handAct: HandActionId = 'wave'
+hands.trigger(handAct, { duration: 2.4, side: 'right' })
+const handSnap: HandSnapshot = hands.snapshot
+const closeup: View | null = hands.closeupView()
+const handSession: HandSession = createHandSession({ closeupGate: true })
+void [HAND_POSES, handManifest, handSnap, closeup, computeCloseupView, handSession.packKind, handSession.step(1 / 60, { zoom: 1.5 })]
+// @ts-expect-error unknown hand action id
+hands.trigger('clap')
 const channels: readonly TrackingParameter[] = TRACKING_PARAMETERS
 const rule: ParameterRule = parameterRule('angleX')
 const filter = new TrackingFilter(); filter.apply(player.params, 1 / 60); filter.reset()

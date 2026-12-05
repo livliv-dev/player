@@ -48,6 +48,10 @@
       "types": "./dist/types/src/tracking.d.ts",
       "import": "./dist/tracking.js"
     },
+    "./hands": {
+      "types": "./dist/types/src/hands.d.ts",
+      "import": "./dist/hands.js"
+    },
     "./voice": {
       "types": "./dist/types/src/voice.d.ts",
       "import": "./dist/voice.js"

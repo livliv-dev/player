@@ -10,6 +10,7 @@ import { BLINK_HOLD, FORMAT, FORMAT_VERSION, LEGACY_FORMAT, PARAM_RANGES, Puppet
 import { LivLivError, PlayerBase, aborted, contextGone, readBody, setFrameHooks, type LivLivErrorCode, type LoadJob, type LoadOptions, type PlayerOptions } from './base'
 import { packageModelJson } from './files'
 import { Mark } from './mark'
+import { clearOverlays, drawOverlays } from './overlay'
 import { claimCanvas } from './release'
 import { ZIP_LIMITS, isZip, unzip } from './zip'
 
@@ -255,11 +256,24 @@ export class Player extends PlayerBase<ModelInfo> {
     p.size = this.renderSize
     p.update(dt)
     p.render()
-    this.mark.draw(performance.now(), this.renderSize ? 1 : p.gl.drawingBufferWidth / Math.max(1, this.canvas.clientWidth))
+    const dpr = this.renderSize ? 1 : p.gl.drawingBufferWidth / Math.max(1, this.canvas.clientWidth)
+    drawOverlays(this, {
+      gl: p.gl,
+      canvas: this.canvas,
+      width: p.gl.drawingBufferWidth,
+      height: p.gl.drawingBufferHeight,
+      dpr,
+      view: V,
+      time: p.time,
+      dt,
+      model: p.model,
+    })
+    this.mark.draw(performance.now(), dpr)
   }
 
   /** @internal */
   protected free() {
+    clearOverlays(this)
     const gl = this.puppet.gl
     this.puppet.dispose(); this.mark.dispose(); gl.deleteProgram(this.puppet.prog)
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT)

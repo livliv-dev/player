@@ -146,6 +146,7 @@ export class FaceTracker {
   private counted = 0
   private countAt = 0
   private light?: CanvasRenderingContext2D | null
+  private smileLatched = false
   // One Euro filters on the measurements (tuned on the synthetic trace: about 40% less jitter at rest than the old
   // per-frame easing alone, and no more lag on turns); the per-frame easing in apply() only bridges the 30 fps camera
   private f = { x: new OneEuro(0.5, 0.05), y: new OneEuro(0.5, 0.05), z: new OneEuro(0.5, 0.05),
@@ -211,6 +212,7 @@ export class FaceTracker {
   /** the camera goes off; the face model stays loaded for the next time (loadFaceModel) */
   stop() {
     this.stopped = true
+    this.smileLatched = false
     dropFaceModel(this)
     this.stream?.getTracks().forEach((t) => t.stop())
     this.ok = false
@@ -316,7 +318,15 @@ export class FaceTracker {
       const browUp = g('browInnerUp') * 0.6 + (g('browOuterUpLeft') + g('browOuterUpRight')) * 0.2
       const browDown = (g('browDownLeft') + g('browDownRight')) / 2
       this.target.browLY = this.target.browRY = clamp(this.f.brow.filter((browUp - browDown * 0.8) * 2.4, dt), -1, 1)
-      this.target.smile = clamp(((g('mouthSmileLeft') + g('mouthSmileRight')) / 2 - 0.35 / this.exprGain) * 2.5 * this.exprGain, 0, 1)
+      // Whole-face smile patch (`expr_smile`) has closed eyes: dwelling in [0.3..0.7] ghosts closed eyes
+      // half-transparently over open eyes (see `idle.ts` & `puppet.ts:exprAlpha`). Latch cleanly 0 <-> 1
+      // with Schmitt-trigger hysteresis so polite micro-smiles keep eyes 100% crisp open.
+      const smileRaw = this.exprGain > 0
+        ? clamp(((g('mouthSmileLeft') + g('mouthSmileRight')) / 2 - 0.35 / this.exprGain) * 2.5 * this.exprGain, 0, 1)
+        : 0
+      if (!this.smileLatched && smileRaw >= 0.65) this.smileLatched = true
+      else if (this.smileLatched && smileRaw <= 0.35) this.smileLatched = false
+      this.target.smile = this.smileLatched ? 1 : 0
     }
   }
 
