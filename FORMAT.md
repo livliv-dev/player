@@ -326,6 +326,8 @@ Changes:
 | `expr_brows` | an expression's brow zone, drawn over the bangs | `expression` |
 | `blush` | a blush | `blush` |
 | `neck_shadow` | the jaw's shadow on the neck, over the body | |
+| `glasses` | separated eyewear over the eyes (moves with the head, slightly deeper 3D relief on head turns) | |
+| `skirt` | separated skirt over straight full-body legs (drives independent waist-pivoted cloth physics while keeping legs distortion-free) | `anchors.body.hem_y`, `anchors.body.hem_x` |
 | `hole`, `edge`, `edge_wide` | masks a player asks for (never drawn by themselves) | |
 | none | a plain layer moving with its `group` | |
 

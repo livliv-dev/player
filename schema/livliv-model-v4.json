@@ -529,7 +529,7 @@
         "depth": { "type": "number", "default": 0, "description": "Parallax on a head turn: front hair positive, back hair negative." },
         "role": {
           "type": "string", "pattern": "^[a-z][A-Za-z0-9_]{0,31}$",
-          "description": "What the player does with the layer (FORMAT.md Appendix B): expr expr_brows lid_L lid_R eye_L eye_R iris_L iris_R shine_L shine_R mouth neck_shadow blush hole edge edge_wide; L and R are the image's left and right. An unknown role is drawn as a plain layer."
+          "description": "What the player does with the layer (FORMAT.md Appendix B): expr expr_brows lid_L lid_R eye_L eye_R iris_L iris_R shine_L shine_R mouth neck_shadow blush glasses skirt hole edge edge_wide; L and R are the image's left and right. An unknown role is drawn as a plain layer."
         },
         "expression": { "$ref": "#/$defs/expressionId", "description": "For roles expr and expr_brows: the expression the layer belongs to." },
         "pivot": { "$ref": "#/$defs/point" },

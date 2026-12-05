@@ -60,7 +60,7 @@ function makeHeadless(model: ModelDef) {
   p.fb = null
   p.fbParts = false
   p.toggleStore = new ToggleStore()
-  p.toggleStore.init(model.toggles, model.layers)
+  p.toggleStore.init(model.layers, model.toggles)
   p.lashSpring = new LashSpring()
   p.reactFaces = []
   p.chainRuns = []
