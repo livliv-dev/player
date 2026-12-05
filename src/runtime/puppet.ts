@@ -302,12 +302,14 @@ const VS = `#version 300 es
 in vec2 aPos; in vec2 aUv; uniform vec4 uView; out vec2 vUv;
 void main(){ vUv=aUv; vec2 p=aPos*uView.xy+uView.zw; gl_Position=vec4(p.x,-p.y,0.,1.); }`
 /** uMode 0: a layer; 1: an eye's whites as coverage, into the mask texture; 2: an iris times its whites there (the
- *  channel uMaskSel picks, at this pixel), from the 0.5 cut the stencil makes (uSoft 0) to their alpha (1) */
+ *  channel uMaskSel picks, at this pixel), from the 0.5 cut the stencil makes (uSoft 0) to their alpha (1);
+ *  3: warm plum-rose cast shadow (premultiplied) for 2.5D dynamic bangs shadow clipped to the face silhouette */
 const FS = `#version 300 es
 precision mediump float; in vec2 vUv; uniform sampler2D uTex; uniform float uAlpha; uniform float uCut; out vec4 o;
 uniform int uMode; uniform sampler2D uMask; uniform highp ivec2 uMaskOff; uniform vec4 uMaskSel; uniform float uSoft;
 void main(){ vec4 c=texture(uTex,vUv); if(c.a<uCut) discard;
   if(uMode==1){ o=vec4(c.a); return; }
+  if(uMode==3){ float a=c.a*uAlpha; o=vec4(0.30*a,0.13*a,0.15*a,a); return; }
   if(uMode==2){ highp ivec2 q=ivec2(gl_FragCoord.xy)-uMaskOff, n=textureSize(uMask,0);
     float m=all(greaterThanEqual(q,ivec2(0)))&&all(lessThan(q,n))?dot(texelFetch(uMask,q,0),uMaskSel):0.;
     c*=mix(step(.5,m),m,uSoft); }
@@ -504,6 +506,18 @@ export function coverField(L: { x: number; y: number; w: number; h: number }, ca
   return { g, w, h, a: blurField(a, w, h, Math.max(1, Math.round((SWAY.bodyBlur * fw) / g))) }
 }
 type Group = 'front' | 'back' | 'side'
+type EyeJelly = {
+  gx: number; gy: number; open: number; started: boolean
+  ix: number; ivx: number; iy: number; ivy: number; sq: number; vsq: number
+  sx: number; svx: number; sy: number; svy: number; sp: number; vsp: number
+  lo: number; vlo: number
+}
+const jellyState = (): EyeJelly => ({
+  gx: 0, gy: 0, open: 1, started: false,
+  ix: 0, ivx: 0, iy: 0, ivy: 0, sq: 0, vsq: 0,
+  sx: 0, svx: 0, sy: 0, svy: 0, sp: 0, vsp: 0,
+  lo: 0, vlo: 0,
+})
 /** where hair at head height takes the side chain instead of the bangs' (rig.hair.side): from 0 to 1 between
  *  these distances from the head's centre line, in skull half-widths. One function of position, like place()'s f, so
  *  two layers meeting at a seam swing alike */
@@ -528,6 +542,16 @@ export class Puppet {
   /** per hair group a 2-segment chain [root->mid, mid->tip]: the bangs', long hair's (side hair takes either by where it
    *  lies, place()'s f), and the side hair's when the rig has one (rig.hair.side) */
   chains: Record<Group, [Spring, Spring]> = { front: [spring(), spring()], back: [spring(), spring()], side: [spring(), spring()] }
+  /** R3-Pro multi-phase hair wave: companion softer front-hair spring for smooth outer-strand phase lag */
+  frontLag: [Spring, Spring] = [spring(), spring()]
+  /** R3-Pro Eye Jelly physics (0 = off; strictly 0 at rest / physicsScale === 0) */
+  eyeJelly = 1
+  /** R3-Pro 2.5D dynamic bangs cast shadow over face skin (0 = off; skipped when physicsScale === 0) */
+  bangsShadow = 1
+  /** R3-Pro multi-phase flowing bangs wave (0 = off; strictly 0 at rest / physicsScale === 0) */
+  hairWave = 1
+  jelly: Record<'L' | 'R', EyeJelly> = { L: jellyState(), R: jellyState() }
+  private shadowVerts: Float32Array | null = null
   lastHead = { x: 0, y: 0, roll: 0 }
   /** rig.hair_drive's pivot: the face's centre on the head, its smoothed velocity and acceleration (model px, s) */
   drive = { x: 0, y: 0, vx: 0, vy: 0, ax: 0, ay: 0, started: false }
@@ -1833,7 +1857,100 @@ export class Puppet {
         q.x = Math.max(-lim, Math.min(lim, q.x)); q.y = Math.max(-lim * 0.6, Math.min(lim * 0.6, q.y))
       }
     }
+    // R3-Pro multi-phase front-hair companion spring (softer stiffness & shifted wind phase for outer bang strands)
+    const fl = (this.frontLag ??= [spring(), spring()])
+    const hw = this.hairWave ?? 1
+    if (hw > 0 && this.physicsScale > 0) {
+      const [k1, c1, g, k2, c2] = R.hair.front
+      const [la, lb] = fl
+      const s = this.physicsScale * hw * ((this.tuning.hairFront ?? this.tuning.hair))
+      const lk1 = k1 * 0.68, lc1 = c1 * 0.72, lk2 = k2 * 0.64, lc2 = c2 * 0.70
+      const windL = Math.sin(this.time * 2.45 + 1.35) * 0.95 * s * R.wind
+      const gravityL = -P.angleZ * 0.24 * s
+      let lax = -lk1 * (la.x - windL - gravityL) - lc1 * la.vx - vx * g * k1 * 0.085 * s
+      let lay = -lk1 * la.y - lc1 * la.vy - vy * g * k1 * 0.055 * s
+      if (D) { const m = D[0] * 1.25 * s; lax -= dv.ax * m; lay -= dv.ay * m }
+      la.vx += lax * dt; la.vy += lay * dt; la.x += la.vx * dt; la.y += la.vy * dt
+      const lbx = -lk2 * (lb.x - la.x * 1.7) - lc2 * lb.vx
+      const lby = -lk2 * (lb.y - la.y * 1.5) - lc2 * lb.vy
+      lb.vx += lbx * dt; lb.vy += lby * dt; lb.x += lb.vx * dt; lb.y += lb.vy * dt
+      for (const q of [la, lb]) {
+        q.x = Math.max(-lim, Math.min(lim, q.x)); q.y = Math.max(-lim * 0.6, Math.min(lim * 0.6, q.y))
+      }
+    } else {
+      Object.assign(fl[0], spring()); Object.assign(fl[1], spring())
+    }
+    this.stepEyeJelly(dt, vx, vy)
     this.stepSway(dt)
+  }
+
+  /** R3-Pro Eye Jelly physics: second-order damped springs for Q-弹 iris squash-stretch, water-droplet shine
+   *  oscillation, and natural eyelid reopen overshoot. Strictly zero when physicsScale === 0 or eyeJelly === 0 */
+  private stepEyeJelly(dt: number, headVx: number, headVy: number) {
+    const jelly = (this.jelly ??= { L: jellyState(), R: jellyState() })
+    const g = this.physicsScale * (this.eyeJelly ?? 1)
+    if (!(g > 0)) {
+      jelly.L = jellyState(); jelly.R = jellyState()
+      return
+    }
+    const P = this.params, A = this.model.anchors
+    const fw = Math.max(40, A.face[2] - A.face[0])
+    const inv = 1 / Math.max(dt, 1e-4)
+    // Gentle sympathetic head-velocity impulse in face-width units
+    const hKx = Math.max(-2.5, Math.min(2.5, headVx / fw))
+    const hKy = Math.max(-2.5, Math.min(2.5, headVy / fw))
+    for (const side of ['L', 'R'] as const) {
+      const j = this.jelly[side]
+      const open = side === 'L' ? P.eyeLOpen : P.eyeROpen
+      if (!j.started) {
+        j.gx = P.eyeBallX; j.gy = P.eyeBallY; j.open = open; j.started = true
+        continue
+      }
+      // Frame-rate-independent deltas so 24/30/60/120 fps all produce the exact same lush Q-弹 impulse!
+      const dGx = Math.max(-1.5, Math.min(1.5, P.eyeBallX - j.gx))
+      const dGy = Math.max(-1.5, Math.min(1.5, P.eyeBallY - j.gy))
+      const dOpen = Math.max(-1.0, Math.min(1.0, open - j.open))
+      j.gx = P.eyeBallX; j.gy = P.eyeBallY; j.open = open
+      const reopen = open > 0.25 && dOpen > 0 ? dOpen : 0
+      const dart = Math.hypot(dGx, dGy)
+
+      // 1) Iris follow-through lag spring (k=280, c=12.5 -> ~1.5 crisp Q-弹 bounces on gaze darts & head turns)
+      const irK = 280, irC = 12.5
+      j.ivx += (-dGx * 0.26 * fw - hKx * 0.55 * fw * dt) * g
+      j.ivy += (dGy * 0.22 * fw - hKy * 0.55 * fw * dt) * g
+      j.ivx += (-irK * j.ix - irC * j.ivx) * dt
+      j.ivy += (-irK * j.iy - irC * j.ivy) * dt
+      j.ix += j.ivx * dt; j.iy += j.ivy * dt
+      const irLim = 0.026 * fw * g
+      j.ix = Math.max(-irLim, Math.min(irLim, j.ix)); j.iy = Math.max(-irLim, Math.min(irLim, j.iy))
+
+      // 2) Iris Q-弹 squash & stretch (excited by blink reopening + quick eye darts!)
+      const sqK = 320, sqC = 11.5
+      j.vsq += (reopen * 1.95 - dart * 0.35) * g
+      j.vsq += (-sqK * j.sq - sqC * j.vsq) * dt
+      j.sq = Math.max(-0.085, Math.min(0.095, j.sq + j.vsq * dt))
+
+      // 3) Independent 3D shine_* water-droplet spring (lighter, livelier: k=190, c=7.5 -> 2.5 silky wobbles!)
+      const shK = 190, shC = 7.5
+      const phaseSign = side === 'L' ? 1 : -1
+      j.svx += (-dGx * 0.44 * fw - reopen * 0.06 * fw * phaseSign - hKx * 0.95 * fw * dt) * g
+      j.svy += (dGy * 0.38 * fw - reopen * 0.24 * fw - hKy * 0.95 * fw * dt) * g
+      j.svx += (-shK * j.sx - shC * j.svx) * dt
+      j.svy += (-shK * j.sy - shC * j.svy) * dt
+      j.sx += j.svx * dt; j.sy += j.svy * dt
+      const shLim = 0.036 * fw * g
+      j.sx = Math.max(-shLim, Math.min(shLim, j.sx)); j.sy = Math.max(-shLim, Math.min(shLim, j.sy))
+
+      // Shine elastic sparkle scale pulse
+      j.vsp += (reopen * 3.4 + dart * 1.5) * g
+      j.vsp += (-240 * j.sp - 9.5 * j.vsp) * dt
+      j.sp = Math.max(-0.14, Math.min(0.24, j.sp + j.vsp * dt))
+
+      // 4) Eyelid reopen micro-overshoot
+      j.vlo += (open > 0.45 && dOpen > 0 ? dOpen * 1.15 * g : 0)
+      j.vlo += (-260 * j.lo - 13.5 * j.vlo) * dt
+      j.lo = Math.max(-0.02, Math.min(0.055, j.lo + j.vlo * dt))
+    }
   }
 
   /** one frame: time, physics, the mesh. `mesh` false keeps the physics going without moving the mesh (a puppet not
@@ -1872,7 +1989,11 @@ export class Puppet {
     const hp: [number, number] = [0, 0], bp: [number, number] = [0, 0]
     const [liftUp, liftDown] = browLimits(A, A.head.ry * this.rig.brow)
     const lift = (v: number) => (v > 0 ? Math.min(1, v) * liftUp : Math.max(-1, v) * liftDown)
-    const browLift = [lift(P.browLY), lift(P.browRY)]
+    const jellyOn = !this.kfOff && this.physicsScale > 0 && (this.eyeJelly ?? 1) > 0 && !!this.jelly
+    const browLift = [
+      lift(P.browLY) + (jellyOn ? Math.max(0, this.jelly.L.lo) * 0.45 * liftUp : 0),
+      lift(P.browRY) + (jellyOn ? Math.max(0, this.jelly.R.lo) * 0.45 * liftUp : 0),
+    ]
     // the jaw follows the frame shown (each frame was drawn with its own jaw drop), opening a little further with mouthOpen
     const mo = Math.min(1, Math.max(0, P.mouthOpen))
     let jawDrop = 0
@@ -1883,6 +2004,8 @@ export class Puppet {
     const pt: [number, number] = [0, 0]
     const swayX = this.kfOff ? 0 : this.sway.x
     const sideOn = !!this.rig.hair.side
+    const waveOn = !this.kfOff && this.physicsScale > 0 && (this.hairWave ?? 1) > 0 && !!this.frontLag
+    const sWave = waveOn ? this.physicsScale * (this.hairWave ?? 1) * (this.tuning.hairFront ?? this.tuning.hair) : 0
     const place = (x: number, y: number, wh: number, dep: number, w1: number, w2: number, f: number) => {
       // a point that moves with the head alone takes nothing of the torso: no need to work it out
       if (wh < 1) this.bodyOffset(x, y, P, bp); else { bp[0] = 0; bp[1] = 0 }
@@ -1892,20 +2015,34 @@ export class Puppet {
         X = X * (1 - wh) + (hp[0] + neckBody[0]) * wh
         Y = Y * (1 - wh) + (hp[1] + neckBody[1]) * wh
       }
-      if ((w1 > 0 || w2 > 0) && sideOn) {
-        // the side chain takes the head-height share (f) by how far out the point lies, one function of position
-        const b = this.chains.back, chain = this.chains.front, sc = this.chains.side
-        const sd = smooth(SIDE_AT[0], SIDE_AT[1], Math.abs(x - A.head.cx) / A.head.rx), ff = f * (1 - sd), fs = f * sd
-        const c0x = chain[0].x * ff + sc[0].x * fs + b[0].x * (1 - f), c0y = chain[0].y * ff + sc[0].y * fs + b[0].y * (1 - f)
-        const c1x = chain[1].x * ff + sc[1].x * fs + b[1].x * (1 - f), c1y = chain[1].y * ff + sc[1].y * fs + b[1].y * (1 - f)
-        X += c0x * w1 + c1x * w2; Y += c0y * w1 + c1y * w2
-      } else if (w1 > 0 || w2 > 0) {
+      if (w1 > 0 || w2 > 0) {
         const b = this.chains.back
-        const chain = this.chains.front
-        // blend the bangs chain into the long-hair chain at the seam
-        const c0x = chain[0].x * f + b[0].x * (1 - f), c0y = chain[0].y * f + b[0].y * (1 - f)
-        const c1x = chain[1].x * f + b[1].x * (1 - f), c1y = chain[1].y * f + b[1].y * (1 - f)
-        X += c0x * w1 + c1x * w2; Y += c0y * w1 + c1y * w2
+        let f0x = this.chains.front[0].x, f0y = this.chains.front[0].y
+        let f1x = this.chains.front[1].x, f1y = this.chains.front[1].y
+        if (waveOn && f > 0.01) {
+          // Smooth horizontal strand-phase blend: center bangs lead with `front`, outer locks trail with `frontLag`
+          const u = (x - A.head.cx) / Math.max(1, A.head.rx)
+          const lw = Math.min(1, 0.22 + 0.78 * smooth(0.15, 0.85, Math.abs(u))) * Math.min(1, this.hairWave)
+          const fl = this.frontLag
+          f0x = f0x * (1 - lw) + fl[0].x * lw; f0y = f0y * (1 - lw) + fl[0].y * lw
+          f1x = f1x * (1 - lw) + fl[1].x * lw; f1y = f1y * (1 - lw) + fl[1].y * lw
+          // Gentle spatial phase ripple across bang tips (single continuous field -> zero seam tears!)
+          const amp = (1.6 + 0.14 * Math.abs(f1x)) * sWave
+          f1x += Math.sin(this.time * 2.55 + u * 4.2) * amp
+        }
+        if (sideOn) {
+          // the side chain takes the head-height share (f) by how far out the point lies, one function of position
+          const sc = this.chains.side
+          const sd = smooth(SIDE_AT[0], SIDE_AT[1], Math.abs(x - A.head.cx) / A.head.rx), ff = f * (1 - sd), fs = f * sd
+          const c0x = f0x * ff + sc[0].x * fs + b[0].x * (1 - f), c0y = f0y * ff + sc[0].y * fs + b[0].y * (1 - f)
+          const c1x = f1x * ff + sc[1].x * fs + b[1].x * (1 - f), c1y = f1y * ff + sc[1].y * fs + b[1].y * (1 - f)
+          X += c0x * w1 + c1x * w2; Y += c0y * w1 + c1y * w2
+        } else {
+          // blend the bangs chain into the long-hair chain at the seam
+          const c0x = f0x * f + b[0].x * (1 - f), c0y = f0y * f + b[0].y * (1 - f)
+          const c1x = f1x * f + b[1].x * (1 - f), c1y = f1y * f + b[1].y * (1 - f)
+          X += c0x * w1 + c1x * w2; Y += c0y * w1 + c1y * w2
+        }
       }
       pt[0] = X; pt[1] = Y
     }
@@ -1956,13 +2093,22 @@ export class Puppet {
       const eyeSide = role.endsWith('_L') ? 'L' : role.endsWith('_R') ? 'R' : ''
       const isEye = role.startsWith('eye_') || role.startsWith('iris_') || role.startsWith('shine_')
       const open = eyeSide === 'L' ? P.eyeLOpen : eyeSide === 'R' ? P.eyeROpen : 1
-      const squash = 0.12 + 0.88 * open
+      const jEye = jellyOn && (eyeSide === 'L' || eyeSide === 'R') ? this.jelly[eyeSide] : null
+      const openEff = jEye && role.startsWith('eye_') ? Math.min(1.06, Math.max(0, open + jEye.lo)) : open
+      const squash = 0.12 + 0.88 * openEff
       const iris = role.startsWith('iris_')
       const shine = role.startsWith('shine_')
       let ix = 0, iy = 0
-      if (iris && d.range) { ix = P.eyeBallX * d.range[0] * gz; iy = -P.eyeBallY * d.range[1] * gz }
-      // corneal highlights follow gaze on any model with a shine_* range (no longer gated on rig.chains)
-      if (shine && d.range) { ix = P.eyeBallX * d.range[0] * gz; iy = -P.eyeBallY * d.range[1] * gz }
+      if (iris && d.range) {
+        ix = P.eyeBallX * d.range[0] * gz + (jEye ? jEye.ix : 0)
+        iy = -P.eyeBallY * d.range[1] * gz + (jEye ? jEye.iy : 0)
+      }
+      // corneal highlights follow gaze with subtle 3D depth boost + water-droplet spring bounce
+      if (shine && d.range) {
+        const depthBoost = jEye ? 1.18 : 1
+        ix = P.eyeBallX * d.range[0] * gz * depthBoost + (jEye ? jEye.sx : 0)
+        iy = -P.eyeBallY * d.range[1] * gz * depthBoost + (jEye ? jEye.sy : 0)
+      }
       // irisNasal: past its room toward the nose the inner edge stays put and the far edge travels on (at a
       // vertex the shift is nx + nk * its rest x); the eye's highlights go with it
       let nx = ix, nk = 0
@@ -1980,19 +2126,23 @@ export class Puppet {
       const lidTrack = lidIris || lidShine
       if (lidIris) iy += this.irisDrop * (1 - squash) * ((L.pivC ?? d.pivot![1]) - (d.y + d.h / 2))
       else if (lidShine) iy += this.irisDrop * (1 - squash) * ((sib!.pivC ?? sibD!.pivot![1]) - (sibD!.y + sibD!.h / 2))
-      // how far it sits off its eye patch: a glance, and the lid's travel over it
-      if (iris) L.soft = Math.min(1, Math.hypot(ix, iy) + (lidIris ? (1 - squash) * d.h / 2 : 0))
-      else if (shine && sib) L.soft = sib.soft
-      // highlights breathe a little and now and then sparkle (a quick swell), strictly 1 at rest (time === 0)
-      const tw = shine && !this.kfOff && this.time > 0 ? twinkle(this.time + (eyeSide === 'R' ? 1.3 : 0)) : 1
+      // how far it sits off its eye patch: a glance, jelly bounce, and the lid's travel over it
+      const jSq = iris && jEye && d.range && (d.range[0] > 0 || d.range[1] > 0) ? jEye.sq : 0
+      if (iris) L.soft = Math.min(1, Math.hypot(ix, iy) + Math.abs(jSq) * 12 + (lidIris ? (1 - squash) * d.h / 2 : 0))
+      else if (shine && sib) L.soft = Math.max(sib.soft, jEye ? Math.min(1, Math.hypot(jEye.sx, jEye.sy)) : 0)
+      // highlights breathe, sparkle, and pulse with water-droplet jelly; strictly 1 at rest (time === 0)
+      const twBase = shine && !this.kfOff && this.time > 0 ? twinkle(this.time + (eyeSide === 'R' ? 1.3 : 0)) : 1
+      const tw = shine && jEye ? twBase * (1 + jEye.sp) : twBase
       const tcx = d.x + d.w / 2, tcy = d.y + d.h / 2
       // a layer hanging from one point: where the head puts that point, turned with the head's roll
       let rgx = 0, rgy = 0
       if (d.rigid) { this.headXform(d.rigid[0], d.rigid[1], d.depth, P, hp); rgx = hp[0] + neckBody[0]; rgy = hp[1] + neckBody[1] }
       const rc = Math.cos(roll), rs = Math.sin(roll)
+      const irSx = 1 - 0.55 * jSq, irSy = 1 + jSq
       for (let i = 0; i < n; i++) {
         let x = r[2 * i], y = r[2 * i + 1]
         if (tw !== 1) { x = tcx + (x - tcx) * tw; y = tcy + (y - tcy) * tw }
+        if (jSq !== 0) { x = tcx + (x - tcx) * irSx; y = tcy + (y - tcy) * irSy }
         if (isEye && d.pivot) {
           const py = L.pivY ? L.pivY[i] : d.pivot[1]
           x += nx + nk * r[2 * i]; y += iy
@@ -2386,12 +2536,38 @@ export class Puppet {
       }
     }
     let ref = 0
+    const shadowOn = this.bangsShadow > 0 && this.physicsScale > 0 && !this.headHidden && !this.only
+      && this.bangsDepth > 0 && this.model.profile?.id !== 'mascot'
+      && !this.hidden.has('face') && !this.hidden.has('front_hair')
+    let faceStencil = false
     for (let li = 0; li < this.layers.length; li++) {
       const L = this.layers[li]
       const d = L.def, role = d.role || ''
       if (deferred && li > lastExpr) { drawMouth(deferred); deferred = null }
       if (!newBrows && li > lastBrow) drawNewBrows()
       if (this.hidden.has(d.id) || (d.group === 'body' ? this.bodyHidden : this.headHidden) || (this.only && !this.only(d))) continue
+      // R3-Pro 2.5D dynamic bangs cast shadow: softly projected onto the face silhouette right behind front_hair
+      if (d.id === 'front_hair' && shadowOn && faceStencil) {
+        const fh = Math.max(40, A.face[3] - A.face[1])
+        const angX = P.angleX / 30, angY = P.angleY / 30
+        const bangX = (this.chains.front[0].x + this.chains.front[1].x + this.frontLag[0].x + this.frontLag[1].x) * 0.5
+        const bs = Math.min(1.6, this.bangsShadow)
+        const sdx = (-angX * 0.038 * fh + bangX * 0.42) * bs
+        const sdy = (0.032 * fh + angY * 0.024 * fh) * bs
+        if (!this.shadowVerts || this.shadowVerts.length < L.out.length) this.shadowVerts = new Float32Array(L.out.length)
+        const sv = this.shadowVerts.subarray(0, L.out.length)
+        gl.enable(gl.STENCIL_TEST)
+        gl.stencilFunc(gl.EQUAL, 251, 0xff)
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP)
+        gl.uniform1i(this.uMode, 3)
+        for (const [kOff, aTap] of [[0.52, 0.145 * bs], [1.0, 0.115 * bs]] as const) {
+          const oxS = sdx * kOff, oyS = sdy * kOff
+          for (let i = 0; i < L.out.length; i += 2) { sv[i] = L.out[i] + oxS; sv[i + 1] = L.out[i + 1] + oyS }
+          this.drawLayer(L, L.tex, Math.min(0.30, aTap), sv)
+        }
+        gl.uniform1i(this.uMode, 0)
+        gl.disable(gl.STENCIL_TEST)
+      }
       // a mask the player asks for (role hole: where the face hides the back hair; edge / edge_wide: where a drawn view's
       // face layer was cut straight under its hair), moved like any layer, never drawn otherwise
       if ((role === 'hole' || role === 'edge' || role === 'edge_wide') && !this.masks) continue
@@ -2475,7 +2651,19 @@ export class Puppet {
         continue
       }
       const ma = d.show || d.hide ? this.moodAlpha(d) : 1
-      if (ma > 0.01) this.drawLayer(L, L.tex, ma)
+      if (ma > 0.01) {
+        this.drawLayer(L, L.tex, ma)
+        if (d.id === 'face' && shadowOn) {
+          gl.enable(gl.STENCIL_TEST)
+          gl.stencilFunc(gl.ALWAYS, 251, 0xff)
+          gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE)
+          gl.colorMask(false, false, false, false)
+          this.drawLayer(L, L.tex, 1, undefined, 0.45)
+          gl.colorMask(true, true, true, true)
+          gl.disable(gl.STENCIL_TEST)
+          faceStencil = true
+        }
+      }
     }
     if (deferred) drawMouth(deferred)
     if (!newBrows) drawNewBrows()
@@ -2538,6 +2726,8 @@ export class Puppet {
     if (!K || !this.model) return
     const runs = this.chainRuns.map((C) => ({ p: C.p.slice(), q: C.q.slice(), disp: C.disp.slice(), beta: C.beta.slice(), started: C.started, moving: C.moving }))
     const chains = Object.values(this.chains).map((c) => c.map((q) => ({ ...q })))
+    const frontLag = this.frontLag.map((q) => ({ ...q }))
+    const jelly = { L: { ...this.jelly.L }, R: { ...this.jelly.R } }
     const keep = { lastHead: { ...this.lastHead }, drive: { ...this.drive }, body: { ...this.body }, bust: { ...this.bust }, fbm: { ...this.fbm },
       sway: { ...this.sway }, crouch: this.crouch, dip: this.dip, kfOff: this.kfOff, react: this.reactFaces }
     const soft = this.soft  // the soft parts go on as they are: the keyforms are measured without them
@@ -2548,6 +2738,8 @@ export class Puppet {
     this.prepareKeyforms(K)
     this.chainRuns.forEach((C, i) => { const r = runs[i]; C.p.set(r.p); C.q.set(r.q); C.disp.set(r.disp); C.beta.set(r.beta); C.started = r.started; C.moving = r.moving })
     Object.values(this.chains).forEach((c, i) => c.forEach((q, j) => Object.assign(q, chains[i][j])))
+    this.frontLag.forEach((q, j) => Object.assign(q, frontLag[j]))
+    this.jelly = jelly
     Object.assign(this, { lastHead: keep.lastHead, drive: keep.drive, body: keep.body, bust: keep.bust, fbm: keep.fbm, sway: keep.sway, crouch: keep.crouch, dip: keep.dip })
     this.kfOff = keep.kfOff; this.reactFaces = keep.react
     this.soft = soft
@@ -2558,6 +2750,8 @@ export class Puppet {
   resetPhysics() {
     for (const C of this.chainRuns) { C.p.set(C.R); C.q.set(C.R); C.disp.fill(0); C.beta.fill(0); C.started = false; C.moving = false }
     for (const c of Object.values(this.chains)) for (const q of c) Object.assign(q, spring())
+    this.frontLag = [spring(), spring()]
+    this.jelly = { L: jellyState(), R: jellyState() }
     this.lastHead = { x: 0, y: 0, roll: 0 }
     this.drive.started = false
     this.sway = swayState()
