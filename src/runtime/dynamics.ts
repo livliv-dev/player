@@ -509,18 +509,18 @@ export function fullBodyHemWave(
   let dy = 0
   if (wScale > 0) {
     // 1) Whole-garment 2.5D bell shift & gentle perspective tilt on torso yaw (preserves skirt silhouette width!)
-    const bellRotX = yawN * 0.055 * fw * dressScale * (1 - 0.12 * u * u) * wScale
-    const bellRotY = -yawN * u * 0.014 * fw * wScale
+    const bellRotX = yawN * 0.095 * fw * dressScale * (1 - 0.12 * u * u) * wScale
+    const bellRotY = -yawN * u * 0.018 * fw * wScale
     // 2) Traveling multi-pleat cloth wave across the skirt pleats (tapers gently at outer silhouette edges)
     const phase = u * 4.2 - yawN * 1.2 - (baseHemX / Math.max(1, halfW)) * 2.0
-    const pleatAmp = (0.012 * fw + 0.020 * fw * Math.abs(yawN) + 0.045 * Math.abs(baseHemX)) * wScale
+    const pleatAmp = (0.018 * fw + 0.036 * fw * Math.abs(yawN) + 0.075 * Math.abs(baseHemX)) * wScale
     const pleatX = Math.sin(phase + time * 2.1) * pleatAmp * (0.35 + 0.65 * Math.max(0, 1 - u * u * 0.5))
-    const pleatY = Math.cos(phase + time * 2.1) * pleatAmp * 0.16
+    const pleatY = Math.cos(phase + time * 2.1) * pleatAmp * 0.18
     // 3) Symmetric centrifugal outward bell flare proportional to swing speed/amplitude (NEVER compresses one side!)
     const swingMag = Math.abs(baseHemX) + Math.abs(hemV) * dressScale * 0.04
-    const outwardFlare = Math.min(0.032 * fw * dressScale, swingMag * 0.11) * u * wScale
+    const outwardFlare = Math.min(0.048 * fw * dressScale, swingMag * 0.14) * u * wScale
     // 4) Gentle pendulum arc lift on swinging skirt (capped so hem stays clean over thighs)
-    const lift = -Math.min(0.024 * fw * dressScale, Math.abs(baseHemX) * 0.07 * (0.3 + 0.7 * Math.abs(u))) * wScale
+    const lift = -Math.min(0.026 * fw * dressScale, Math.abs(baseHemX) * 0.075 * (0.3 + 0.7 * Math.abs(u))) * wScale
     dx += bellRotX + pleatX + outwardFlare
     dy += bellRotY + pleatY + lift
   }

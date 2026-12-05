@@ -1787,12 +1787,12 @@ export class Puppet {
     if (this.model.anchors.body!.hem_y == null) return
     m.breath = Math.sin(t * 1.7) * k  // the hem's slow breath across its width (partsOffset)
     if (split) {
-      const waistDrive = (fb.hy - A.neck_y) * Math.sin(v.aw) * 0.26 * fbWave
-      const yawDrive = slide * 0.72 * fbWave
-      const push = -k * FB_HEM_LAG * (1 + 0.35 * fbWave) * (m.hs + (fb.ankleY - fb.hy) * Math.sin(v.aa) * 0.6 + waistDrive + yawDrive)
-      const wind = k * FB_HEM_WIND * (1 + 0.45 * fbWave) * fw * (Math.sin(t * 1.3) + 0.5 * Math.sin(t * 2.9 + 0.6))
-      const hemLim = FB_HEM_MAX * (1 + 0.15 * fbWave) * fw
-      m.hemV += (-FB_HEM_K * (m.hem - push - wind) - FB_HEM_C * 0.94 * m.hemV - m.hv * 0.28 * fbWave) * dt
+      const waistDrive = (fb.hy - A.neck_y) * Math.sin(v.aw) * 0.36 * fbWave
+      const yawDrive = slide * 0.96 * fbWave
+      const push = -k * FB_HEM_LAG * (1 + 0.65 * fbWave) * (m.hs + (fb.ankleY - fb.hy) * Math.sin(v.aa) * 0.6 + waistDrive + yawDrive)
+      const wind = k * FB_HEM_WIND * (1 + 0.65 * fbWave) * fw * (Math.sin(t * 1.3) + 0.5 * Math.sin(t * 2.9 + 0.6))
+      const hemLim = FB_HEM_MAX * (1 + 0.45 * fbWave) * fw
+      m.hemV += (-FB_HEM_K * (m.hem - push - wind) - FB_HEM_C * 0.88 * m.hemV - m.hv * 0.38 * fbWave) * dt
       m.hem = Math.max(-hemLim, Math.min(hemLim, m.hem + m.hemV * dt))
     } else {
       const push = -k * FB_HEM_LAG * (m.hs + (fb.ankleY - fb.hy) * Math.sin(v.aa) * 0.6)
