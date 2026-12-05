@@ -172,3 +172,33 @@ test('Multi-phase hair wave gives distinct center vs outer bang strand phase and
   assert.equal(p.frontLag[0].x, 0)
   assert.equal(p.frontLag[1].x, 0)
 })
+
+test('Rapid double-blink shuts lid tight despite positive reopen overshoot, and undefined feel fields never produce NaN', () => {
+  const p = makeHeadless(makeFeelModel())
+  // Excite reopen overshoot, then immediately snap shut again (rapid double-blink)
+  p.params.eyeLOpen = 0
+  p.update(1 / 60)
+  p.params.eyeLOpen = 1
+  p.update(1 / 60)
+  assert.ok(p.jelly.L.lo > 0, 'expected positive reopen overshoot')
+  p.params.eyeLOpen = 0
+  p.update(1 / 60)
+  const eyeL = p.byId.get('eye_L')
+  const py = eyeL.def.pivot[1]
+  // At open=0, squash must be exact 0.12 (never cracked open by leftover jEye.lo)
+  const expectedTopY = py + (eyeL.rest[1] - py) * 0.12
+  assert.ok(Math.abs(eyeL.out[1] - expectedTopY) < 0.05, `closed eye cracked open: got ${eyeL.out[1]} vs ${expectedTopY}`)
+
+  // Partial mock instance missing wave/jelly/shadow fields must default cleanly without NaN
+  delete p.hairWave
+  delete p.eyeJelly
+  delete p.bangsShadow
+  p.params.angleX = 18
+  p.params.eyeLOpen = 1
+  p.update(1 / 60)
+  for (const L of p.layers) {
+    for (let i = 0; i < L.out.length; i++) {
+      assert.ok(Number.isFinite(L.out[i]), `non-finite vertex in ${L.def.id}[${i}]`)
+    }
+  }
+})

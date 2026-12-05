@@ -303,13 +303,15 @@ in vec2 aPos; in vec2 aUv; uniform vec4 uView; out vec2 vUv;
 void main(){ vUv=aUv; vec2 p=aPos*uView.xy+uView.zw; gl_Position=vec4(p.x,-p.y,0.,1.); }`
 /** uMode 0: a layer; 1: an eye's whites as coverage, into the mask texture; 2: an iris times its whites there (the
  *  channel uMaskSel picks, at this pixel), from the 0.5 cut the stencil makes (uSoft 0) to their alpha (1);
- *  3: warm plum-rose cast shadow (premultiplied) for 2.5D dynamic bangs shadow clipped to the face silhouette */
+ *  3: warm multiplicative cast shadow absorption (with blendFuncSeparate(ZERO, ONE_MINUS_SRC_COLOR, ZERO, ONE))
+ *  for 2.5D dynamic bangs shadow clipped to the face silhouette — darkens every skin tone proportionally without
+ *  ever lightening dark skin or altering transparent OBS canvas alpha */
 const FS = `#version 300 es
 precision mediump float; in vec2 vUv; uniform sampler2D uTex; uniform float uAlpha; uniform float uCut; out vec4 o;
 uniform int uMode; uniform sampler2D uMask; uniform highp ivec2 uMaskOff; uniform vec4 uMaskSel; uniform float uSoft;
 void main(){ vec4 c=texture(uTex,vUv); if(c.a<uCut) discard;
   if(uMode==1){ o=vec4(c.a); return; }
-  if(uMode==3){ float a=c.a*uAlpha; o=vec4(0.30*a,0.13*a,0.15*a,a); return; }
+  if(uMode==3){ float a=c.a*uAlpha; o=vec4(0.68*a,0.88*a,0.83*a,0.); return; }
   if(uMode==2){ highp ivec2 q=ivec2(gl_FragCoord.xy)-uMaskOff, n=textureSize(uMask,0);
     float m=all(greaterThanEqual(q,ivec2(0)))&&all(lessThan(q,n))?dot(texelFetch(uMask,q,0),uMaskSel):0.;
     c*=mix(step(.5,m),m,uSoft); }
@@ -1895,7 +1897,6 @@ export class Puppet {
     }
     const P = this.params, A = this.model.anchors
     const fw = Math.max(40, A.face[2] - A.face[0])
-    const inv = 1 / Math.max(dt, 1e-4)
     // Gentle sympathetic head-velocity impulse in face-width units
     const hKx = Math.max(-2.5, Math.min(2.5, headVx / fw))
     const hKy = Math.max(-2.5, Math.min(2.5, headVy / fw))
@@ -2022,7 +2023,7 @@ export class Puppet {
         if (waveOn && f > 0.01) {
           // Smooth horizontal strand-phase blend: center bangs lead with `front`, outer locks trail with `frontLag`
           const u = (x - A.head.cx) / Math.max(1, A.head.rx)
-          const lw = Math.min(1, 0.22 + 0.78 * smooth(0.15, 0.85, Math.abs(u))) * Math.min(1, this.hairWave)
+          const lw = Math.min(1, 0.22 + 0.78 * smooth(0.15, 0.85, Math.abs(u))) * Math.min(1, this.hairWave ?? 1)
           const fl = this.frontLag
           f0x = f0x * (1 - lw) + fl[0].x * lw; f0y = f0y * (1 - lw) + fl[0].y * lw
           f1x = f1x * (1 - lw) + fl[1].x * lw; f1y = f1y * (1 - lw) + fl[1].y * lw
@@ -2094,7 +2095,8 @@ export class Puppet {
       const isEye = role.startsWith('eye_') || role.startsWith('iris_') || role.startsWith('shine_')
       const open = eyeSide === 'L' ? P.eyeLOpen : eyeSide === 'R' ? P.eyeROpen : 1
       const jEye = jellyOn && (eyeSide === 'L' || eyeSide === 'R') ? this.jelly[eyeSide] : null
-      const openEff = jEye && role.startsWith('eye_') ? Math.min(1.06, Math.max(0, open + jEye.lo)) : open
+      // Fade reopen overshoot to 0 as the lid closes so rapid double-blinks always shut 100% tight
+      const openEff = jEye && role.startsWith('eye_') ? Math.min(1.06, Math.max(0, open + jEye.lo * smooth(0.15, 0.55, open))) : open
       const squash = 0.12 + 0.88 * openEff
       const iris = role.startsWith('iris_')
       const shine = role.startsWith('shine_')
@@ -2536,7 +2538,7 @@ export class Puppet {
       }
     }
     let ref = 0
-    const shadowOn = this.bangsShadow > 0 && this.physicsScale > 0 && !this.headHidden && !this.only
+    const shadowOn = (this.bangsShadow ?? 1) > 0 && this.physicsScale > 0 && !this.headHidden && !this.only
       && this.bangsDepth > 0 && this.model.profile?.id !== 'mascot'
       && !this.hidden.has('face') && !this.hidden.has('front_hair')
     let faceStencil = false
@@ -2546,12 +2548,13 @@ export class Puppet {
       if (deferred && li > lastExpr) { drawMouth(deferred); deferred = null }
       if (!newBrows && li > lastBrow) drawNewBrows()
       if (this.hidden.has(d.id) || (d.group === 'body' ? this.bodyHidden : this.headHidden) || (this.only && !this.only(d))) continue
-      // R3-Pro 2.5D dynamic bangs cast shadow: softly projected onto the face silhouette right behind front_hair
+      // R3-Pro 2.5D dynamic bangs cast shadow: softly multiplied onto the face silhouette right behind front_hair
       if (d.id === 'front_hair' && shadowOn && faceStencil) {
         const fh = Math.max(40, A.face[3] - A.face[1])
         const angX = P.angleX / 30, angY = P.angleY / 30
-        const bangX = (this.chains.front[0].x + this.chains.front[1].x + this.frontLag[0].x + this.frontLag[1].x) * 0.5
-        const bs = Math.min(1.6, this.bangsShadow)
+        const fl0 = this.frontLag?.[0]?.x ?? 0, fl1 = this.frontLag?.[1]?.x ?? 0
+        const bangX = (this.chains.front[0].x + this.chains.front[1].x + fl0 + fl1) * 0.5
+        const bs = Math.min(1.6, this.bangsShadow ?? 1)
         const sdx = (-angX * 0.038 * fh + bangX * 0.42) * bs
         const sdy = (0.032 * fh + angY * 0.024 * fh) * bs
         if (!this.shadowVerts || this.shadowVerts.length < L.out.length) this.shadowVerts = new Float32Array(L.out.length)
@@ -2559,6 +2562,7 @@ export class Puppet {
         gl.enable(gl.STENCIL_TEST)
         gl.stencilFunc(gl.EQUAL, 251, 0xff)
         gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP)
+        gl.blendFuncSeparate(gl.ZERO, gl.ONE_MINUS_SRC_COLOR, gl.ZERO, gl.ONE)
         gl.uniform1i(this.uMode, 3)
         for (const [kOff, aTap] of [[0.52, 0.145 * bs], [1.0, 0.115 * bs]] as const) {
           const oxS = sdx * kOff, oyS = sdy * kOff
@@ -2566,6 +2570,7 @@ export class Puppet {
           this.drawLayer(L, L.tex, Math.min(0.30, aTap), sv)
         }
         gl.uniform1i(this.uMode, 0)
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
         gl.disable(gl.STENCIL_TEST)
       }
       // a mask the player asks for (role hole: where the face hides the back hair; edge / edge_wide: where a drawn view's
@@ -2726,8 +2731,8 @@ export class Puppet {
     if (!K || !this.model) return
     const runs = this.chainRuns.map((C) => ({ p: C.p.slice(), q: C.q.slice(), disp: C.disp.slice(), beta: C.beta.slice(), started: C.started, moving: C.moving }))
     const chains = Object.values(this.chains).map((c) => c.map((q) => ({ ...q })))
-    const frontLag = this.frontLag.map((q) => ({ ...q }))
-    const jelly = { L: { ...this.jelly.L }, R: { ...this.jelly.R } }
+    const frontLag = (this.frontLag ?? [spring(), spring()]).map((q) => ({ ...q }))
+    const jelly = this.jelly ? { L: { ...this.jelly.L }, R: { ...this.jelly.R } } : { L: jellyState(), R: jellyState() }
     const keep = { lastHead: { ...this.lastHead }, drive: { ...this.drive }, body: { ...this.body }, bust: { ...this.bust }, fbm: { ...this.fbm },
       sway: { ...this.sway }, crouch: this.crouch, dip: this.dip, kfOff: this.kfOff, react: this.reactFaces }
     const soft = this.soft  // the soft parts go on as they are: the keyforms are measured without them
