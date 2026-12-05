@@ -268,6 +268,8 @@ interface GLLayer {
    *  were drawn into this frame, -1 none (the stencil) */
   soft: number
   maskCh: number
+  /** shine_*: sibling iris_* layer on the same eye, so half-blink lid drop and soft mask stay locked onto the iris */
+  irisRef?: GLLayer
   /** per keyform (Puppet.keys order): how far each vertex sits from where the rig alone puts it at that key pose */
   kf?: (Float32Array | null)[]
   /** the chains bending it (LayerDef.bones), and for brows over chained bangs the bangs' chains (alt) */
@@ -898,6 +900,11 @@ export class Puppet {
       L.id === 'brows' || L.role === 'expr_brows' || L.brow_tex ? bangs : undefined)))
     this.layers = built
     this.byId = new Map(this.layers.map((l) => [l.def.id, l]))
+    for (const side of ['L', 'R']) {
+      const irisL = this.layers.find((L) => L.def.role === `iris_${side}`)
+      if (!irisL) continue
+      for (const L of this.layers) if (L.def.role === `shine_${side}`) L.irisRef = irisL
+    }
     this.soft = this.buildSoft(model)
     // each iris's room toward the nose: the nose lies toward the eyes' midpoint (a view with one eye has no limit)
     this.nasal = {}
@@ -1951,10 +1958,11 @@ export class Puppet {
       const open = eyeSide === 'L' ? P.eyeLOpen : eyeSide === 'R' ? P.eyeROpen : 1
       const squash = 0.12 + 0.88 * open
       const iris = role.startsWith('iris_')
+      const shine = role.startsWith('shine_')
       let ix = 0, iy = 0
       if (iris && d.range) { ix = P.eyeBallX * d.range[0] * gz; iy = -P.eyeBallY * d.range[1] * gz }
-      // (a model with swinging chains: its highlights follow the gaze too)
-      if (this.chained && role.startsWith('shine_') && d.range) { ix = P.eyeBallX * d.range[0] * gz; iy = -P.eyeBallY * d.range[1] * gz }
+      // corneal highlights follow gaze on any model with a shine_* range (no longer gated on rig.chains)
+      if (shine && d.range) { ix = P.eyeBallX * d.range[0] * gz; iy = -P.eyeBallY * d.range[1] * gz }
       // irisNasal: past its room toward the nose the inner edge stays put and the far edge travels on (at a
       // vertex the shift is nx + nk * its rest x); the eye's highlights go with it
       let nx = ix, nk = 0
@@ -1964,13 +1972,19 @@ export class Puppet {
         nk = -(far - nz.room) / nz.w; nx = nz.sign * nz.room - nk * nz.inner
       }
       // irisLid: an iris with gaze travel drops a little (irisDrop of the way the squash moves its centre) and
-      // squashes only below the line its patch squashes toward; above it the closing lid, the squashed whites, covers it
+      // squashes only below the line its patch squashes toward; above it the closing lid, the squashed whites, covers it.
+      // shine_* layers inherit their sibling iris_* drop & soft mask so highlights stay locked during half-blinks.
       const lidIris = iris && this.irisLid && !!d.pivot && !!d.range && (d.range[0] > 0 || d.range[1] > 0)
+      const sib = shine ? L.irisRef : undefined, sibD = sib?.def
+      const lidShine = shine && this.irisLid && !!d.pivot && !!sibD && !!sibD.pivot && !!sibD.range && (sibD.range[0] > 0 || sibD.range[1] > 0)
+      const lidTrack = lidIris || lidShine
       if (lidIris) iy += this.irisDrop * (1 - squash) * ((L.pivC ?? d.pivot![1]) - (d.y + d.h / 2))
+      else if (lidShine) iy += this.irisDrop * (1 - squash) * ((sib!.pivC ?? sibD!.pivot![1]) - (sibD!.y + sibD!.h / 2))
       // how far it sits off its eye patch: a glance, and the lid's travel over it
       if (iris) L.soft = Math.min(1, Math.hypot(ix, iy) + (lidIris ? (1 - squash) * d.h / 2 : 0))
-      // highlights breathe a little and now and then sparkle (a quick swell), each eye on its own phase (chained models)
-      const tw = this.chained && role.startsWith('shine_') ? twinkle(this.time + (eyeSide === 'R' ? 1.3 : 0)) : 1
+      else if (shine && sib) L.soft = sib.soft
+      // highlights breathe a little and now and then sparkle (a quick swell), strictly 1 at rest (time === 0)
+      const tw = shine && !this.kfOff && this.time > 0 ? twinkle(this.time + (eyeSide === 'R' ? 1.3 : 0)) : 1
       const tcx = d.x + d.w / 2, tcy = d.y + d.h / 2
       // a layer hanging from one point: where the head puts that point, turned with the head's roll
       let rgx = 0, rgy = 0
@@ -1982,7 +1996,7 @@ export class Puppet {
         if (isEye && d.pivot) {
           const py = L.pivY ? L.pivY[i] : d.pivot[1]
           x += nx + nk * r[2 * i]; y += iy
-          if (!lidIris || y > py) y = py + (y - py) * squash
+          if (!lidTrack || y > py) y = py + (y - py) * squash
         }
         if (L.browSide[i] >= 0) {  // at most the cap where the brow lies under opaque bangs
           const v = browLift[L.browSide[i]]
