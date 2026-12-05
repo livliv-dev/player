@@ -1,0 +1,515 @@
+// R3-Pro Living Dynamics engine (pure math & physics, zero WebGL/DOM dependencies).
+//
+// Encapsulates secondary motion, 3D facial/glasses/shoulder relief, expressive talk/smile coupling,
+// and full-body 3D turn hierarchy + garment-volume hem physics so `puppet.ts` stays focused on WebGL2:
+//  1. L/R independent dual-phase hair springs (`frontL/R`, `sideL/R`, `backL/R`) blended via ONE
+//     smooth C∞ spatial field across `u = (x - head.cx) / head.rx` -> zero seam tearing.
+//  2. Eye Jelly 2.0: frame-rate-independent Q-弹 iris squash-stretch, follow-through lag, crisp
+//     water-droplet `shine_*` spring bounce + sparkle, and rapid-double-blink-safe eyelid overshoot.
+//  3. True 3D facial & glasses relief (`facialReliefZ`, `glassesReliefZ`) with far-eye shape
+//     preservation so 3/4 turns feel volumetric without squishing the far eye or crowding glasses.
+//  4. Full-body 3D torso turn hierarchy (`fullBodyTorsoTwist`) + half-body `shoulderTwistDy`:
+//     clear Head -> Chest/Shoulders -> Waist -> Pelvis response with 0.00 px foot drift.
+//  5. VBridger-lite talking & smile micro-coupling (`computeTalkCoupling`).
+//  6. Full-body garment-volume hem physics (`fullBodyHemWave`): width-proportional 2.5D bell rotation,
+//     traveling multi-pleat cloth wave, trailing-edge flare, lateral wrist/hand guard, tight
+//     below-hem thigh guard, and strict 0.000 px foot drift below `ankleY`.
+//
+// All displacements scale strictly from face units (`fw`, `fh`, `head.rx`, `head.ry`) so behavior is
+// invariant across 1024x1536 half-body AND 1536x3072 full-body models (both `frame` and `whole` shots).
+
+import { smooth, type Params, type Tuning } from './params'
+import type { BodyAnchors, FullBody } from './fullbody'
+
+export interface Spring2 { x: number; y: number; vx: number; vy: number }
+export const makeSpring2 = (): Spring2 => ({ x: 0, y: 0, vx: 0, vy: 0 })
+
+export interface HairFieldState {
+  frontL: [Spring2, Spring2]
+  frontR: [Spring2, Spring2]
+  sideL: [Spring2, Spring2]
+  sideR: [Spring2, Spring2]
+  backL: [Spring2, Spring2]
+  backR: [Spring2, Spring2]
+}
+
+export interface EyeJelly {
+  gx: number; gy: number; open: number; started: boolean
+  ix: number; ivx: number; iy: number; ivy: number; sq: number; vsq: number
+  sx: number; svx: number; sy: number; svy: number; sp: number; vsp: number
+  lo: number; vlo: number
+}
+
+export const createEyeJelly = (): EyeJelly => ({
+  gx: 0, gy: 0, open: 1, started: false,
+  ix: 0, ivx: 0, iy: 0, ivy: 0, sq: 0, vsq: 0,
+  sx: 0, svx: 0, sy: 0, svy: 0, sp: 0, vsp: 0,
+  lo: 0, vlo: 0,
+})
+
+export const createHairField = (): HairFieldState => ({
+  frontL: [makeSpring2(), makeSpring2()],
+  frontR: [makeSpring2(), makeSpring2()],
+  sideL: [makeSpring2(), makeSpring2()],
+  sideR: [makeSpring2(), makeSpring2()],
+  backL: [makeSpring2(), makeSpring2()],
+  backR: [makeSpring2(), makeSpring2()],
+})
+
+export function cloneHairField(hf: HairFieldState | undefined): HairFieldState {
+  if (!hf) return createHairField()
+  const cp = (p: [Spring2, Spring2]): [Spring2, Spring2] => [{ ...p[0] }, { ...p[1] }]
+  return {
+    frontL: cp(hf.frontL), frontR: cp(hf.frontR),
+    sideL: cp(hf.sideL), sideR: cp(hf.sideR),
+    backL: cp(hf.backL), backR: cp(hf.backR),
+  }
+}
+
+function resetHairField(hf: HairFieldState): void {
+  for (const pair of [hf.frontL, hf.frontR, hf.sideL, hf.sideR, hf.backL, hf.backR]) {
+    Object.assign(pair[0], makeSpring2())
+    Object.assign(pair[1], makeSpring2())
+  }
+}
+
+function stepPair(
+  pair: [Spring2, Spring2],
+  dt: number,
+  k1: number, c1: number, g: number, k2: number, c2: number,
+  vx: number, vy: number,
+  dvAx: number, dvAy: number, dGain: number,
+  windX: number, gravX: number,
+  s: number, lim: number,
+): void {
+  const [a, b] = pair
+  let ax = -k1 * (a.x - windX - gravX) - c1 * a.vx - vx * g * k1 * 0.085 * s
+  let ay = -k1 * a.y - c1 * a.vy - vy * g * k1 * 0.055 * s
+  if (dGain > 0) {
+    ax -= dvAx * dGain * s
+    ay -= dvAy * dGain * s
+  }
+  a.vx += ax * dt; a.vy += ay * dt; a.x += a.vx * dt; a.y += a.vy * dt
+  const bx = -k2 * (b.x - a.x * 1.78) - c2 * b.vx
+  const by = -k2 * (b.y - a.y * 1.52) - c2 * b.vy
+  b.vx += bx * dt; b.vy += by * dt; b.x += b.vx * dt; b.y += b.vy * dt
+  for (const q of [a, b]) {
+    q.x = Math.max(-lim, Math.min(lim, q.x))
+    q.y = Math.max(-lim * 0.6, Math.min(lim * 0.6, q.y))
+  }
+}
+
+/** Advance L/R independent dual-phase hair springs one physics substep. */
+export function stepHairField(
+  hf: HairFieldState,
+  dt: number,
+  time: number,
+  P: Params,
+  tuning: Tuning,
+  hairRig: { front: number[]; back: number[]; side?: number[] },
+  drive: number[] | undefined,
+  windScale: number,
+  lim: number,
+  physicsScale: number,
+  hairWave: number,
+  vx: number,
+  vy: number,
+  dvAx: number,
+  dvAy: number,
+  fullBody = false,
+): void {
+  const hw = hairWave ?? 1
+  if (!(hw > 0 && physicsScale > 0)) {
+    resetHairField(hf)
+    return
+  }
+  const scale = Math.min(1.5, hw)
+  const sF = physicsScale * (tuning.hairFront ?? tuning.hair) * scale
+  const sB = physicsScale * (tuning.hairBack ?? tuning.hair) * scale
+  const sideLim = lim * 1.25
+  const backLim = fullBody ? lim * 1.70 : lim * 1.28
+  const fbBoost = fullBody ? 1.42 : 1.0
+  const [fk1, fc1, fg, fk2, fc2] = hairRig.front
+  const [bk1, bc1, bg, bk2, bc2] = hairRig.back
+  const [sk1, sc1, sg, sk2, sc2] = hairRig.side ?? hairRig.back
+  const dF = drive ? drive[0] : 0
+  const dB = drive ? drive[1] : 0
+  const dS = drive ? (drive[2] ?? drive[0]) : 0
+
+  // Asymmetric turn-induced curtain silhouette: trailing lock flares & lags, leading lock tucks slightly inward
+  const turnFlare = (P.angleX / 30) * 0.30 * lim
+  const trailL = Math.max(0, turnFlare) - Math.max(0, -turnFlare) * 0.32
+  const trailR = Math.max(0, -turnFlare) - Math.max(0, turnFlare) * 0.32
+
+  // Front bangs L vs R (differentiated stiffness & gentle outer-strand phase)
+  stepPair(
+    hf.frontL, dt, fk1 * 0.68, fc1 * 0.70, fg * 1.28, fk2 * 0.62, fc2 * 0.68,
+    vx, vy, dvAx, dvAy, dF * 1.38,
+    Math.sin(time * 2.35 + 0.9) * 1.05 * sF * windScale - trailL * 0.30 * sF,
+    -P.angleZ * 0.26 * sF, sF, lim,
+  )
+  stepPair(
+    hf.frontR, dt, fk1 * 0.56, fc1 * 0.64, fg * 1.42, fk2 * 0.52, fc2 * 0.62,
+    vx, vy, dvAx, dvAy, dF * 1.50,
+    Math.sin(time * 2.70 + 2.55) * 1.15 * sF * windScale + trailR * 0.30 * sF,
+    -P.angleZ * 0.30 * sF, sF, lim,
+  )
+
+  // Side locks L vs R (clear asynchronous lag & distinct L/R curtain silhouette on head sweeps!)
+  stepPair(
+    hf.sideL, dt, sk1 * 0.76, sc1 * 0.68, sg * 1.60, sk2 * 0.64, sc2 * 0.64,
+    vx, vy, dvAx, dvAy, dS * 1.72,
+    (Math.sin(time * 1.65 + 0.4) + 0.35 * Math.sin(time * 3.1 + 1.2)) * 2.0 * sF * windScale
+      - trailL * 0.78 * sF,
+    -P.angleZ * 0.44 * sF, sF, sideLim,
+  )
+  stepPair(
+    hf.sideR, dt, sk1 * 0.60, sc1 * 0.58, sg * 1.82, sk2 * 0.50, sc2 * 0.56,
+    vx, vy, dvAx, dvAy, dS * 1.92,
+    (Math.sin(time * 1.88 + 2.75) + 0.35 * Math.sin(time * 3.45 + 3.6)) * 2.2 * sF * windScale
+      + trailR * 0.78 * sF,
+    -P.angleZ * 0.50 * sF, sF, sideLim,
+  )
+
+  // Back long hair L vs R (silky L/R pendulum follow-through on both half-body & tall full-body!)
+  stepPair(
+    hf.backL, dt, bk1 * 0.78, bc1 * 0.66, bg * 1.60 * fbBoost, bk2 * 0.64, bc2 * 0.62,
+    vx, vy, dvAx, dvAy, dB * 1.72 * fbBoost,
+    (Math.sin(time * 1.18 + 0.3) + 0.4 * Math.sin(time * 2.3 + 1.6)) * 2.85 * fbBoost * sB * windScale
+      - trailL * 0.90 * fbBoost * sB,
+    -P.angleZ * 0.42 * fbBoost * sB, sB, backLim,
+  )
+  stepPair(
+    hf.backR, dt, bk1 * 0.62, bc1 * 0.58, bg * 1.82 * fbBoost, bk2 * 0.52, bc2 * 0.54,
+    vx, vy, dvAx, dvAy, dB * 1.92 * fbBoost,
+    (Math.sin(time * 1.35 + 2.75) + 0.4 * Math.sin(time * 2.60 + 4.2)) * 3.10 * fbBoost * sB * windScale
+      + trailR * 0.90 * fbBoost * sB,
+    -P.angleZ * 0.48 * fbBoost * sB, sB, backLim,
+  )
+}
+
+/** Sample L/R blended hair spring displacements into `out` [f0x,f0y,f1x,f1y, s0x,s0y,s1x,s1y, b0x,b0y,b1x,b1y].
+ *  Single continuous C∞ function of `u = (x - head.cx) / head.rx` so `front_hair`, `side_hair`, `back_hair`,
+ *  and `brows` stay pixel-locked across every seam. */
+export function sampleHairLR(
+  hf: HairFieldState,
+  u: number,
+  time: number,
+  hairWave: number,
+  sFront: number,
+  sBack: number,
+  baseFront: [Spring2, Spring2],
+  baseSide: [Spring2, Spring2] | null,
+  baseBack: [Spring2, Spring2],
+  out: Float64Array,
+): void {
+  const hw = Math.min(1.4, Math.max(0, hairWave ?? 1))
+  const rMix = smooth(-0.68, 0.68, u)
+  const edgeW = Math.min(1, (0.28 + 0.72 * smooth(0.10, 0.78, Math.abs(u))) * Math.min(1, hw))
+  const sideW = Math.min(1, (0.45 + 0.55 * smooth(0.15, 0.85, Math.abs(u))) * Math.min(1, hw))
+  const backW = Math.min(1, (0.38 + 0.62 * smooth(0.12, 0.82, Math.abs(u))) * Math.min(1, hw))
+
+  // Front bangs
+  const fl0x = hf.frontL[0].x * (1 - rMix) + hf.frontR[0].x * rMix
+  const fl0y = hf.frontL[0].y * (1 - rMix) + hf.frontR[0].y * rMix
+  const fl1x = hf.frontL[1].x * (1 - rMix) + hf.frontR[1].x * rMix
+  const fl1y = hf.frontL[1].y * (1 - rMix) + hf.frontR[1].y * rMix
+  const f0x = baseFront[0].x * (1 - edgeW) + fl0x * edgeW
+  const f0y = baseFront[0].y * (1 - edgeW) + fl0y * edgeW
+  let f1x = baseFront[1].x * (1 - edgeW) + fl1x * edgeW
+  const f1y = baseFront[1].y * (1 - edgeW) + fl1y * edgeW
+  f1x += Math.sin(time * 2.55 + u * 4.2) * (1.7 + 0.14 * Math.abs(f1x)) * sFront * hw
+
+  // Side locks
+  const sl0x = hf.sideL[0].x * (1 - rMix) + hf.sideR[0].x * rMix
+  const sl0y = hf.sideL[0].y * (1 - rMix) + hf.sideR[0].y * rMix
+  const sl1x = hf.sideL[1].x * (1 - rMix) + hf.sideR[1].x * rMix
+  const sl1y = hf.sideL[1].y * (1 - rMix) + hf.sideR[1].y * rMix
+  const bs0 = baseSide ? baseSide[0] : baseBack[0]
+  const bs1 = baseSide ? baseSide[1] : baseBack[1]
+  const s0x = bs0.x * (1 - sideW) + sl0x * sideW
+  const s0y = bs0.y * (1 - sideW) + sl0y * sideW
+  const s1x = bs1.x * (1 - sideW) + sl1x * sideW + Math.sin(time * 2.1 + u * 3.1) * (1.6 * sFront * hw)
+  const s1y = bs1.y * (1 - sideW) + sl1y * sideW
+
+  // Back long hair
+  const bl0x = hf.backL[0].x * (1 - rMix) + hf.backR[0].x * rMix
+  const bl0y = hf.backL[0].y * (1 - rMix) + hf.backR[0].y * rMix
+  const bl1x = hf.backL[1].x * (1 - rMix) + hf.backR[1].x * rMix
+  const bl1y = hf.backL[1].y * (1 - rMix) + hf.backR[1].y * rMix
+  const b0x = baseBack[0].x * (1 - backW) + bl0x * backW
+  const b0y = baseBack[0].y * (1 - backW) + bl0y * backW
+  const b1x = baseBack[1].x * (1 - backW) + bl1x * backW + Math.sin(time * 1.55 + u * 2.6) * (2.3 * sBack * hw)
+  const b1y = baseBack[1].y * (1 - backW) + bl1y * backW
+
+  out[0] = f0x; out[1] = f0y; out[2] = f1x; out[3] = f1y
+  out[4] = s0x; out[5] = s0y; out[6] = s1x; out[7] = s1y
+  out[8] = b0x; out[9] = b0y; out[10] = b1x; out[11] = b1y
+}
+
+/** True 3D facial height relief (in skull-radius z units) added inside `headXform` when turning/nodding.
+ *  Includes gentle far-eye shape-preservation cushion (`sy` aware) so 3/4 turns give bold nose/mouth/cheek
+ *  3D parallax WITHOUT squishing the far anime eye! Strictly 0 at rest (`sy === 0, sp === 0`). */
+export function facialReliefZ(u: number, v: number, gain: number, sy = 0): number {
+  const g = Math.min(1.5, Math.max(0, gain ?? 1))
+  if (!(g > 0)) return 0
+  if (Math.abs(u) > 1.18 || v < -0.78 || v > 1.08) return 0
+  // 1) Crisp 3D nose bridge & tip relief -> unmistakable 3/4 face parallax
+  const nu = u / 0.23
+  const nv = (v - 0.16) / 0.27
+  const nose = 0.155 * Math.exp(-(nu * nu + nv * nv))
+  // 2) Subtle lower mouth & chin forward projection -> coherent 3D jaw line on turns
+  const mu = u / 0.34
+  const mv = (v - 0.56) / 0.26
+  const mouthChin = 0.082 * Math.exp(-(mu * mu + mv * mv))
+  // 3) Bilateral 3/4 cheek-bone roundness -> sculpted anime cheek volume
+  const cu = (Math.abs(u) - 0.52) / 0.34
+  const cv = (v - 0.28) / 0.30
+  const cheek = 0.068 * Math.exp(-(cu * cu + cv * cv))
+  // 4) Subtle brow-ridge convexity above eyes
+  const bu = u / 0.64
+  const bv = (v + 0.26) / 0.18
+  const brow = 0.036 * Math.exp(-(bu * bu + bv * bv))
+  // 5) Far-eye anti-squish cushion: gently softens steep paraboloid compression on the outer half of the far eye
+  //    (when sy < 0 turning left, far eye is u < 0 -> u * sy > 0; raising outer z offsets -2*u*bulge slope!)
+  let farEyeKeep = 0
+  if (Math.abs(sy) > 0.03 && u * sy > 0) {
+    const au = Math.abs(u)
+    const feu = (au - 0.52) / 0.20
+    const fev = (v - 0.02) / 0.20
+    farEyeKeep = 0.075 * Math.min(1, Math.abs(sy) / 0.35) * Math.exp(-(feu * feu + fev * fev))
+  }
+  return (nose + mouthChin + cheek + brow + farEyeKeep) * g
+}
+
+/** Bridge-curved 3D eyeglass standoff depth (skull-radius z units): protrudes cleanly over the nose
+ *  bridge (`u = 0`) and wraps smoothly back toward the temples (`|u| >= 0.72`) so the far lens rim
+ *  never crowds the far eye during ±25 deg turns! */
+export function glassesReliefZ(u: number, gain: number): number {
+  const g = Math.min(1.5, Math.max(0, gain ?? 1))
+  if (!(g > 0)) return 0
+  const au = Math.min(1.1, Math.abs(u))
+  const bridge = Math.exp(-(au * au) / (0.48 * 0.48))
+  return (0.058 * bridge - 0.014 * smooth(0.45, 0.90, au)) * g
+}
+
+/** Subtle 3D shoulder vertical twist during half-body torso yaw (near shoulder dips slightly, far rises).
+ *  Strictly 0 when `yaw === 0` or `t <= 0`. */
+export function shoulderTwistDy(u: number, t: number, yaw: number, headRy: number, gain: number): number {
+  if (!(t > 0) || yaw === 0 || !(gain > 0)) return 0
+  return -yaw * u * 0.036 * headRy * Math.pow(t, 1.35) * Math.min(1.5, gain)
+}
+
+/** Full-body 3D upper-torso turn hierarchy (`Head -> Shoulders/Chest -> Waist`):
+ *  Adds true cylindrical chest/shoulder yaw projection (near shoulder opens & drops slightly, far shoulder
+ *  foreshortens & rises smoothly) so full-body turns read with clear anatomical depth instead of a flat cutout.
+ *  Strictly 0 when `yaw === 0` or `t <= 0`. */
+export function fullBodyTorsoTwist(
+  u: number,
+  t: number,
+  yaw: number,
+  bw: number,
+  headRy: number,
+  gain: number,
+  out: [number, number],
+): void {
+  if (!(t > 0) || yaw === 0 || !(gain > 0)) { out[0] = 0; out[1] = 0; return }
+  const g = Math.min(1.5, gain)
+  const t1 = Math.pow(t, 1.12)
+  const t2 = Math.pow(t, 1.35)
+  // Cylindrical torso lateral turn follow + asymmetric near-open / far-foreshorten compression
+  // Turning left => yaw < 0, character's chest shifts left (dx < 0), far edge is viewer-left (u < 0 -> u*yaw > 0)
+  const au = Math.abs(u)
+  const isFar = u * yaw > 0
+  const compress = isFar ? -0.145 * Math.abs(yaw) * g : 0.042 * Math.abs(yaw) * g
+  const dx = yaw * bw * (0.26 * (1 - 0.14 * au * au) * t1) + u * bw * compress * t1
+  // Near shoulder drops gently forward, far shoulder lifts & recedes
+  const dy = -yaw * u * 0.048 * headRy * t2 * g
+  out[0] = dx
+  out[1] = dy
+}
+
+/** Advance Eye Jelly 2.0 damped springs one physics substep (strictly 0 when physicsScale === 0 or eyeJelly === 0). */
+export function stepEyeJellyPair(
+  jelly: Record<'L' | 'R', EyeJelly>,
+  dt: number,
+  P: Params,
+  fw: number,
+  headVx: number,
+  headVy: number,
+  physicsScale: number,
+  eyeJelly: number,
+): void {
+  const g = physicsScale * (eyeJelly ?? 1)
+  if (!(g > 0)) {
+    jelly.L = createEyeJelly()
+    jelly.R = createEyeJelly()
+    return
+  }
+  const f = Math.max(40, fw)
+  const hKx = Math.max(-2.8, Math.min(2.8, headVx / f))
+  const hKy = Math.max(-2.8, Math.min(2.8, headVy / f))
+  for (const side of ['L', 'R'] as const) {
+    const j = jelly[side]
+    const open = side === 'L' ? P.eyeLOpen : P.eyeROpen
+    if (!j.started) {
+      j.gx = P.eyeBallX; j.gy = P.eyeBallY; j.open = open; j.started = true
+      continue
+    }
+    const dGx = Math.max(-1.5, Math.min(1.5, P.eyeBallX - j.gx))
+    const dGy = Math.max(-1.5, Math.min(1.5, P.eyeBallY - j.gy))
+    const dOpen = Math.max(-1.0, Math.min(1.0, open - j.open))
+    j.gx = P.eyeBallX; j.gy = P.eyeBallY; j.open = open
+    const reopen = open > 0.25 && dOpen > 0 ? dOpen : 0
+    const dart = Math.hypot(dGx, dGy)
+
+    // 1) Iris follow-through lag spring (~1.8 Q-弹 bounces clearly visible even at half-body distance)
+    const irK = 260, irC = 11.0
+    j.ivx += (-dGx * 0.30 * f - hKx * 0.68 * f * dt) * g
+    j.ivy += (dGy * 0.25 * f - hKy * 0.68 * f * dt) * g
+    j.ivx += (-irK * j.ix - irC * j.ivx) * dt
+    j.ivy += (-irK * j.iy - irC * j.ivy) * dt
+    j.ix += j.ivx * dt; j.iy += j.ivy * dt
+    const irLim = 0.032 * f * g
+    j.ix = Math.max(-irLim, Math.min(irLim, j.ix)); j.iy = Math.max(-irLim, Math.min(irLim, j.iy))
+
+    // 2) Iris Q-弹 squash & stretch (blink reopen + eye darts + energetic head nods)
+    const sqK = 295, sqC = 10.2
+    j.vsq += (reopen * 2.35 - dart * 0.45 - hKy * 0.22 * dt) * g
+    j.vsq += (-sqK * j.sq - sqC * j.vsq) * dt
+    j.sq = Math.max(-0.10, Math.min(0.115, j.sq + j.vsq * dt))
+
+    // 3) Independent 3D shine_* water-droplet spring (crisp, controlled sparkle -> zero lash clutter!)
+    const shK = 185, shC = 7.4
+    const phaseSign = side === 'L' ? 1 : -1
+    j.svx += (-dGx * 0.46 * f - reopen * 0.06 * f * phaseSign - hKx * 1.05 * f * dt) * g
+    j.svy += (dGy * 0.40 * f - reopen * 0.24 * f - hKy * 1.05 * f * dt) * g
+    j.svx += (-shK * j.sx - shC * j.svx) * dt
+    j.svy += (-shK * j.sy - shC * j.svy) * dt
+    j.sx += j.svx * dt; j.sy += j.svy * dt
+    const shLim = 0.036 * f * g
+    j.sx = Math.max(-shLim, Math.min(shLim, j.sx)); j.sy = Math.max(-shLim, Math.min(shLim, j.sy))
+
+    // Shine crisp elastic sparkle pulse (kept restrained so highlights stay jewel-clean at normal viewing size)
+    j.vsp += (reopen * 2.8 + dart * 1.2) * g
+    j.vsp += (-240 * j.sp - 9.8 * j.vsp) * dt
+    j.sp = Math.max(-0.10, Math.min(0.16, j.sp + j.vsp * dt))
+
+    // 4) Eyelid reopen micro-overshoot
+    j.vlo += (open > 0.45 && dOpen > 0 ? dOpen * 1.25 * g : 0)
+    j.vlo += (-250 * j.lo - 13.0 * j.vlo) * dt
+    j.lo = Math.max(-0.02, Math.min(0.06, j.lo + j.vlo * dt))
+  }
+}
+
+export interface TalkCoupling {
+  /** Gentle happy lower-eyelid squint reduction on eyeOpen (0..0.085) when smiling/talking warmly */
+  eyeHappySquint: number
+  /** Sympathetic brow micro-lift (normalized brow units) on lively speech peaks */
+  browSpeechLift: number
+  /** Subtle iris/pupil micro-dilation scale (1.0 at rest, up to ~1.035 on smile/speech + gentle breath pulse) */
+  irisEmotionScale: number
+  /** Gentle cheek-puff upward micro-lift (model px) on the lower cheeks during speech/smile */
+  cheekLiftPx: number
+}
+
+/** VBridger-lite expressive coupling: speaking & smiling naturally engage lower eyelids, brows, cheeks & iris life.
+ *  Strictly neutral (0 / 1.0) at rest (`mouthOpen=0, smile=0, time=0`) or when `physicsScale === 0`. */
+export function computeTalkCoupling(
+  P: Params,
+  time: number,
+  fh: number,
+  physicsScale: number,
+  talkCoupling: number,
+): TalkCoupling {
+  const g = Math.min(1.5, Math.max(0, (talkCoupling ?? 1) * physicsScale))
+  if (!(g > 0)) {
+    return { eyeHappySquint: 0, browSpeechLift: 0, irisEmotionScale: 1, cheekLiftPx: 0 }
+  }
+  const mo = Math.max(0, Math.min(1, P.mouthOpen))
+  const sm = Math.max(0, Math.min(1, P.smile))
+  const wide = Math.max(0, P.vowel || 0)
+  const breathPulse = time > 0 ? Math.sin(time * 2.2) * 0.008 * g : 0
+  const warmth = Math.min(1, sm * 0.85 + mo * (0.28 + 0.22 * wide))
+  return {
+    eyeHappySquint: warmth * 0.075 * g,
+    browSpeechLift: (mo * 0.16 + sm * 0.10) * g,
+    irisEmotionScale: 1 + warmth * 0.026 * g + breathPulse,
+    cheekLiftPx: warmth * 0.015 * fh * g,
+  }
+}
+
+/** Organic full-body garment-volume skirt/dress/coat hem physics:
+ *  - Width-proportional bell rotation & delayed cloth wave across the whole skirt body (from waist down to hem)
+ *  - Lipschitz-safe below-hem decay (`0.44 * fw`) + restrained vertical lift -> ZERO thigh shear/notch!
+ *  - Strict lateral wrist/hand guard (`latEnv -> 0` outside `hem_x`) -> ZERO wrist/hand bending!
+ *  - Strict 0.000 px foot drift below `ankleY`! */
+export function fullBodyHemWave(
+  x: number,
+  y: number,
+  fb: FullBody,
+  B: BodyAnchors,
+  hemX: number,
+  hemV: number,
+  breath: number,
+  bodyYaw: number,
+  time: number,
+  physicsScale: number,
+  waveGain: number,
+  out: [number, number],
+): void {
+  if (B.hem_y == null) return
+  const fw = fb.fw
+  const top = fb.hy - 0.25 * fw
+  if (y <= top) return
+  const hem = B.hem_y
+  // Smooth garment-body curve above hem + Lipschitz-safe 0.44*fw decay below hem so shared thigh mesh NEVER notches!
+  const g = y <= hem
+    ? Math.pow(Math.min(1, Math.max(0, (y - top) / Math.max(1, hem - top))), 1.28)
+    : 1 - smooth(hem, hem + 0.44 * fw, y)
+  if (!(g > 0)) return
+
+  const hx0 = B.hem_x ? (B.hem_x[0] + B.hem_x[1]) / 2 : fb.hx
+  const halfW = B.hem_x ? Math.max(0.55 * fw, (B.hem_x[1] - B.hem_x[0]) / 2) : 0.9 * fw
+  const rawU = (x - hx0) / halfW
+  // Strict lateral skirt-width envelope: 1.0 inside skirt hem_x, smoothly 0.0 outside where hanging hands/wrists live!
+  const latEnv = B.hem_x ? 1 - smooth(0.95, 1.12, Math.abs(rawU)) : 1
+  if (!(latEnv > 0)) return
+
+  const u = Math.max(-1.05, Math.min(1.05, rawU))
+  const wScale = Math.min(1.5, Math.max(0, waveGain ?? 1)) * physicsScale
+  const yawN = Math.max(-1, Math.min(1, bodyYaw / 20))
+  // Wide layered dresses (like f01: hem_x width > 4*fw) scale smoothly with real garment width
+  const dressScale = Math.min(1.55, Math.max(1.0, halfW / (0.95 * fw)))
+  const baseHemX = hemX * dressScale
+
+  // Base pendulum sway + gentle radial breath across skirt width
+  let dx = baseHemX + (x - hx0) * 0.016 * breath
+  let dy = 0
+
+  if (wScale > 0) {
+    // 1) Whole-garment 2.5D bell rotation on torso yaw (clean, fold-free volume shift)
+    const bellRotX = (yawN * 0.058 * fw * dressScale * (1 - 0.22 * u * u) - yawN * Math.abs(u) * u * 0.036 * fw * dressScale) * wScale
+    const bellRotY = -yawN * u * 0.022 * fw * wScale
+    // 2) Subtle continuous horizontal cloth ripple across pleats (zero vertical thigh pinching!)
+    const phase = u * 3.6 - yawN * 1.1 - (baseHemX / Math.max(1, halfW)) * 2.0
+    const pleatAmp = (0.014 * fw + 0.026 * fw * Math.abs(yawN) + 0.08 * Math.abs(baseHemX)) * wScale
+    const pleatX = Math.sin(phase + time * 1.9) * pleatAmp * (0.5 + 0.5 * (1 - u * u * 0.5))
+    // 3) Restrained asymmetric trailing-edge flare
+    const flare = (baseHemX * 0.22 + hemV * dressScale * 0.018) * u * Math.abs(u) * 0.42 * wScale
+    // 4) Gentle centrifugal pendulum arc lift on swinging outer skirt edges (kept strictly smooth!)
+    const lift = -Math.min(0.032 * fw, Math.abs(baseHemX) * 0.11 * Math.abs(u)) * wScale
+    dx += bellRotX + pleatX + flare
+    dy += bellRotY + lift
+  }
+
+  // Clamp peak displacement to keep mesh shear |ddx/dy| strictly below fold threshold!
+  const maxDx = 0.34 * fw * dressScale
+  dx = Math.max(-maxDx, Math.min(maxDx, dx))
+
+  // Strictly guarantee 0.000 px foot drift below ankles AND 0.000 px wrist distortion outside skirt!
+  const footGuard = smooth(fb.ankleY, fb.ankleY - 0.25 * fw, y)
+  const mask = g * latEnv * footGuard
+  out[0] += dx * mask
+  out[1] += dy * mask
+}

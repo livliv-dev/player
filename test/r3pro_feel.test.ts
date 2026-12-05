@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import {
+  computeTalkCoupling, createHairField, facialReliefZ, fullBodyHemWave, fullBodyTorsoTwist,
+  glassesReliefZ, sampleHairLR, stepHairField,
+} from '../src/runtime/dynamics'
 import { readModel } from '../src/runtime/format'
+import { fullBody, type BodyAnchors } from '../src/runtime/fullbody'
 import { defaultParams, defaultTuning } from '../src/runtime/params'
 import { Puppet, defaultRig, type LayerDef, type ModelDef } from '../src/runtime/puppet'
 
@@ -201,4 +206,77 @@ test('Rapid double-blink shuts lid tight despite positive reopen overshoot, and 
       assert.ok(Number.isFinite(L.out[i]), `non-finite vertex in ${L.def.id}[${i}]`)
     }
   }
+})
+
+test('dynamics.ts: L/R hair split, 3D facial/glasses relief, and VBridger-lite talk coupling', () => {
+  const hf = createHairField()
+  const P = defaultParams()
+  const T = defaultTuning()
+  const R = defaultRig()
+  P.angleX = -25
+  for (let i = 0; i < 30; i++) {
+    stepHairField(hf, 1 / 60, (i + 1) / 60, P, T, R.hair, R.hair_drive, R.wind, 45, 1, 1, -220, 0, -400, 0, true)
+  }
+  assert.notEqual(hf.sideL[1].x, hf.sideR[1].x, 'L/R side locks should differentiate dynamically')
+  assert.notEqual(hf.backL[1].x, hf.backR[1].x, 'L/R back locks should differentiate dynamically')
+  const bufL = new Float64Array(12), bufR = new Float64Array(12)
+  const z2: [any, any] = [{ x: 0, y: 0, vx: 0, vy: 0 }, { x: 0, y: 0, vx: 0, vy: 0 }]
+  sampleHairLR(hf, -0.8, 0.5, 1, 1, 1, z2, z2, z2, bufL)
+  sampleHairLR(hf, 0.8, 0.5, 1, 1, 1, z2, z2, z2, bufR)
+  assert.ok(Math.abs(bufL[10] - bufR[10]) > 1.0, 'sampled back hair should differ left vs right')
+
+  // 3D facial relief: nose bridge positive, far-eye cushion active during turn, glasses bridge curved
+  assert.ok(facialReliefZ(0, 0.16, 1, 0) > 0.12, 'nose bridge relief should protrude')
+  assert.ok(facialReliefZ(-0.52, 0.02, 1, -0.4) > facialReliefZ(-0.52, 0.02, 1, 0), 'far-eye cushion should relieve turn squish')
+  assert.equal(facialReliefZ(0, 0.16, 0, -0.4), 0)
+  assert.ok(glassesReliefZ(0, 1) > 0.04 && glassesReliefZ(0.9, 1) < 0, 'glasses bridge protrudes while temples wrap back')
+
+  // Talk coupling strictly neutral at rest, active during talk+smile
+  const restC = computeTalkCoupling(defaultParams(), 0, 300, 1, 1)
+  assert.deepEqual(restC, { eyeHappySquint: 0, browSpeechLift: 0, irisEmotionScale: 1, cheekLiftPx: 0 })
+  const talkC = computeTalkCoupling({ ...defaultParams(), mouthOpen: 0.7, smile: 0.5, vowel: 0.6 }, 1.2, 300, 1, 1)
+  assert.ok(talkC.eyeHappySquint > 0.03 && talkC.browSpeechLift > 0.1 && talkC.irisEmotionScale > 1.01 && talkC.cheekLiftPx > 1.5)
+})
+
+test('dynamics.ts: fullBodyHemWave enforces 0.000 px foot drift, 0.000 px outer-wrist distortion, and smooth hem wave', () => {
+  const B: BodyAnchors = {
+    hip_l: [920, 1350, 0.7], hip_r: [616, 1350, 0.7],
+    ankle_l: [860, 2680, 0.8], ankle_r: [676, 2680, 0.8],
+    ground_y: 2950,
+    hem_y: 1550, hem_x: [420, 1110],
+  }
+  const fb = fullBody({ face: [640, 100, 894, 456], neck_y: 458, body: B }, [1536, 3072])
+
+  // 1) Inside skirt hem: moves organically on yaw + hem sway
+  const inside: [number, number] = [0, 0]
+  fullBodyHemWave(520, 1545, fb, B, 26, 40, 0.5, -18, 1.3, 1, 1, inside)
+  assert.ok(Math.abs(inside[0]) > 15, `expected organic skirt motion inside hem, got ${inside}`)
+
+  // 2) Hanging wrist OUTSIDE hem_x (e.g. f05/f08 wrist at x=360, y=1500): strictly 0.000 px!
+  const wrist: [number, number] = [0, 0]
+  fullBodyHemWave(360, 1500, fb, B, 26, 40, 0.5, -18, 1.3, 1, 1, wrist)
+  assert.equal(wrist[0], 0, 'hanging wrist outside hem_x must have 0.000 px horizontal distortion')
+  assert.equal(wrist[1], 0, 'hanging wrist outside hem_x must have 0.000 px vertical distortion')
+
+  // 3) Foot below ankleY: strictly 0.000 px!
+  const foot: [number, number] = [0, 0]
+  fullBodyHemWave(760, 2720, fb, B, 26, 40, 0.5, -18, 1.3, 1, 1, foot)
+  assert.equal(foot[0], 0, 'foot below ankleY must have 0.000 px drift')
+  assert.equal(foot[1], 0, 'foot below ankleY must have 0.000 px drift')
+
+  // 4) Smooth Lipschitz-safe below-hem transition (adjacent 20px rows below hem never jump sharply)
+  const atHem: [number, number] = [0, 0], below20: [number, number] = [0, 0]
+  fullBodyHemWave(520, 1550, fb, B, 26, 40, 0.5, -18, 1.3, 1, 1, atHem)
+  fullBodyHemWave(520, 1570, fb, B, 26, 40, 0.5, -18, 1.3, 1, 1, below20)
+  const slope = Math.abs(atHem[0] - below20[0]) / 20
+  assert.ok(slope < 0.75, `below-hem mesh slope must stay fold-free, got ${slope.toFixed(3)}`)
+
+  // 5) Full-body 3D torso twist: strictly [0, 0] at yaw=0, asymmetric near/far on yaw turn
+  const tw0: [number, number] = [9, 9]
+  fullBodyTorsoTwist(0.6, 0.8, 0, 350, 175, 1, tw0)
+  assert.deepEqual(tw0, [0, 0])
+  const twFar: [number, number] = [0, 0], twNear: [number, number] = [0, 0]
+  fullBodyTorsoTwist(-0.7, 0.85, -0.5, 350, 175, 1, twFar)
+  fullBodyTorsoTwist(0.7, 0.85, -0.5, 350, 175, 1, twNear)
+  assert.ok(twFar[1] < 0 && twNear[1] > 0, 'far shoulder rises (dy<0) while near shoulder dips (dy>0)')
 })
