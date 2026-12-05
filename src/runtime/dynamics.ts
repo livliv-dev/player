@@ -466,14 +466,14 @@ export function fullBodyHemWave(
   if (B.hem_y == null) return
   const fw = fb.fw
   const hem = B.hem_y
-  // For a separated skirt layer, pivot smoothly from the true waistband (`skirtTopY` or ~1.15 fw above hips)
-  // down to `hem_y` so pleats swing as one continuous pendulum arc with ZERO mid-skirt hinge kink!
-  const top = splitLayer
-    ? (skirtTopY != null ? Math.min(skirtTopY, hem - 0.5 * fw) : fb.hy - 1.15 * fw)
-    : fb.hy - 0.40 * fw
+  // For a separated skirt layer, hug the waistband & upper pelvis snugly (top ~25% of skirt stays tailored on hips)
+  // and unfurl smoothly toward the lower hem with a quadratic curve so it reads as draped cloth, not a rigid board!
+  const rawTop = skirtTopY != null ? Math.min(skirtTopY, hem - 0.5 * fw) : fb.hy - 1.15 * fw
+  const skirtH = Math.max(0.5 * fw, hem - rawTop)
+  const top = splitLayer ? rawTop + 0.18 * skirtH : fb.hy - 0.40 * fw
   if (y <= top) return
   const g = splitLayer
-    ? (y <= hem ? Math.pow(Math.min(1, Math.max(0, (y - top) / Math.max(1, hem - top))), 1.45) : 1)
+    ? (y <= hem ? Math.pow(Math.min(1, Math.max(0, (y - top) / Math.max(1, hem - top))), 2.05) : 1)
     : (y <= hem
       ? Math.pow(Math.min(1, Math.max(0, (y - top) / Math.max(1, hem - top))), 1.6)
       : 1 - smooth(hem, hem + 0.45 * fw, y))
@@ -497,30 +497,37 @@ export function fullBodyHemWave(
     return
   }
 
-  // Dedicated separated skirt layer: true rigid-circumference 2.5D cloth pendulum + gentle pleat ripple
-  // with ZERO inward edge-crushing and ZERO impact on the straight legs underneath!
-  const u = Math.max(-1.2, Math.min(1.2, rawU))
+  // Dedicated separated skirt layer: 3D cylindrical garment wrap + thigh-collision asymmetric drape + soft hem pleat ripple.
+  // Leading edge floats gently outward while trailing edge stays draped against the hip/thigh (never swings like a flat sheet!).
+  const u = Math.max(-1.15, Math.min(1.15, rawU))
   const wScale = Math.min(1.5, Math.max(0, waveGain ?? 1)) * physicsScale
   const yawN = Math.max(-1, Math.min(1, bodyYaw / 20))
-  const dressScale = Math.min(1.4, Math.max(1.0, halfW / (0.95 * fw)))
-  const baseHemX = hemX * dressScale
+  const dressScale = 0.80 + 0.20 * Math.min(1.35, Math.max(0.9, halfW / (0.95 * fw)))
+  // Long knee/floor dresses (tall skirtH) carry extra lower-tier cloth ripple without turning into a rigid swinging slab
+  const lenFlow = Math.min(1.60, Math.max(1.0, skirtH / (1.45 * fw)))
+  const baseHemX = Math.max(-0.135 * fw * dressScale, Math.min(0.135 * fw * dressScale, hemX * dressScale))
+  // C∞ smooth thigh-collision drape: leading side (same sign as baseHemX) floats gently (1.0x),
+  // trailing side rests against the leg (0.30x) so the skirt never pulls away into a flat vertical cliff!
+  const dirS = Math.tanh(baseHemX / Math.max(1, 0.035 * fw))
+  const drape = 0.65 + 0.35 * Math.tanh(u * dirS * 1.8)
+  const cyl = Math.max(0.18, Math.cos(Math.min(1, Math.abs(u)) * Math.PI * 0.5))
 
-  let dx = baseHemX + (x - hx0) * 0.018 * breath
+  let dx = baseHemX * drape + (x - hx0) * 0.010 * breath
   let dy = 0
   if (wScale > 0) {
-    // 1) Whole-garment 2.5D bell shift & gentle perspective tilt on torso yaw (preserves skirt silhouette width!)
-    const bellRotX = yawN * 0.095 * fw * dressScale * (1 - 0.12 * u * u) * wScale
-    const bellRotY = -yawN * u * 0.018 * fw * wScale
-    // 2) Traveling multi-pleat cloth wave across the skirt pleats (tapers gently at outer silhouette edges)
-    const phase = u * 4.2 - yawN * 1.2 - (baseHemX / Math.max(1, halfW)) * 2.0
-    const pleatAmp = (0.018 * fw + 0.036 * fw * Math.abs(yawN) + 0.075 * Math.abs(baseHemX)) * wScale
-    const pleatX = Math.sin(phase + time * 2.1) * pleatAmp * (0.35 + 0.65 * Math.max(0, 1 - u * u * 0.5))
-    const pleatY = Math.cos(phase + time * 2.1) * pleatAmp * 0.18
-    // 3) Symmetric centrifugal outward bell flare proportional to swing speed/amplitude (NEVER compresses one side!)
-    const swingMag = Math.abs(baseHemX) + Math.abs(hemV) * dressScale * 0.04
-    const outwardFlare = Math.min(0.048 * fw * dressScale, swingMag * 0.14) * u * wScale
-    // 4) Gentle pendulum arc lift on swinging skirt (capped so hem stays clean over thighs)
-    const lift = -Math.min(0.026 * fw * dressScale, Math.abs(baseHemX) * 0.075 * (0.3 + 0.7 * Math.abs(u))) * wScale
+    // 1) 3D cylindrical yaw wrap: center pleats turn gracefully around the waist while outer edges stay anchored on hips!
+    const bellRotX = yawN * 0.046 * fw * dressScale * (0.85 + 0.15 * lenFlow) * cyl * wScale
+    const bellRotY = -yawN * u * 0.010 * fw * wScale
+    // 2) Fine multi-pleat cloth wave concentrated in the lower half of the skirt (tailored above, airy hem below)
+    const hemOnly = g
+    const phase = u * 6.8 - yawN * 0.9 - (baseHemX / Math.max(1, halfW)) * 1.6
+    const pleatAmp = (0.010 * fw + 0.018 * fw * Math.abs(yawN) + 0.036 * Math.abs(baseHemX)) * lenFlow * wScale
+    const pleatX = Math.sin(phase + time * 2.2) * pleatAmp * (0.28 + 0.72 * cyl) * hemOnly
+    const pleatY = Math.cos(phase + time * 2.2) * pleatAmp * 0.30 * hemOnly
+    // 3) Subtle outward centrifugal bell flare & slight hem lift on the leading edge
+    const swingMag = Math.abs(baseHemX) + Math.abs(hemV) * 0.022
+    const outwardFlare = Math.min(0.022 * fw * dressScale * lenFlow, swingMag * 0.095 * lenFlow) * u * wScale
+    const lift = -Math.min(0.012 * fw * dressScale, Math.abs(baseHemX) * 0.044 * (0.2 + 0.8 * Math.abs(u))) * wScale
     dx += bellRotX + pleatX + outwardFlare
     dy += bellRotY + pleatY + lift
   }
