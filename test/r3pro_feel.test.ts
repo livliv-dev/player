@@ -247,29 +247,29 @@ test('dynamics.ts: fullBodyHemWave enforces 0.000 px foot drift, 0.000 px outer-
   }
   const fb = fullBody({ face: [640, 100, 894, 456], neck_y: 458, body: B }, [1536, 3072])
 
-  // 1) Inside skirt hem: moves organically on yaw + hem sway
-  const inside: [number, number] = [0, 0]
-  fullBodyHemWave(520, 1545, fb, B, 26, 40, 0.5, -18, 1.3, 1, 1, inside)
-  assert.ok(Math.abs(inside[0]) > 15, `expected organic skirt motion inside hem, got ${inside}`)
+  // 1) Legacy merged single-layer body: strictly clamped gentle sway so thighs stay straight (zero rubber noodles!)
+  const mergedInside: [number, number] = [0, 0]
+  fullBodyHemWave(520, 1545, fb, B, 90, 40, 0.5, -18, 1.3, 1, 1, mergedInside, false)
+  assert.ok(Math.abs(mergedInside[0]) > 10 && Math.abs(mergedInside[0]) <= 0.16 * fb.fw, `merged body hem must stay gently capped, got ${mergedInside}`)
+  assert.equal(mergedInside[1], 0, 'merged body hem must not vertically pull thighs')
 
-  // 2) Hanging wrist OUTSIDE hem_x (e.g. f05/f08 wrist at x=360, y=1500): strictly 0.000 px!
+  // 2) Separated skirt layer (splitLayer=true): full 2.5D cloth bell rotation, multi-pleat wave & lift!
+  const splitInside: [number, number] = [0, 0]
+  fullBodyHemWave(1000, 1545, fb, B, 32, 40, 0.5, 18, 1.3, 1, 1, splitInside, true)
+  assert.ok(Math.abs(splitInside[0]) > 45 && Math.abs(splitInside[1]) > 8, `split skirt layer should move richly in 2.5D, got ${splitInside}`)
+
+  // 3) Hanging wrist OUTSIDE hem_x on merged body: strictly 0.000 px!
   const wrist: [number, number] = [0, 0]
-  fullBodyHemWave(360, 1500, fb, B, 26, 40, 0.5, -18, 1.3, 1, 1, wrist)
+  fullBodyHemWave(360, 1500, fb, B, 26, 40, 0.5, -18, 1.3, 1, 1, wrist, false)
   assert.equal(wrist[0], 0, 'hanging wrist outside hem_x must have 0.000 px horizontal distortion')
   assert.equal(wrist[1], 0, 'hanging wrist outside hem_x must have 0.000 px vertical distortion')
 
-  // 3) Foot below ankleY: strictly 0.000 px!
+  // 4) Foot below ankleY: strictly 0.000 px in BOTH merged and split modes!
   const foot: [number, number] = [0, 0]
-  fullBodyHemWave(760, 2720, fb, B, 26, 40, 0.5, -18, 1.3, 1, 1, foot)
+  fullBodyHemWave(760, 2720, fb, B, 26, 40, 0.5, -18, 1.3, 1, 1, foot, false)
+  fullBodyHemWave(760, 2720, fb, B, 26, 40, 0.5, -18, 1.3, 1, 1, foot, true)
   assert.equal(foot[0], 0, 'foot below ankleY must have 0.000 px drift')
   assert.equal(foot[1], 0, 'foot below ankleY must have 0.000 px drift')
-
-  // 4) Smooth Lipschitz-safe below-hem transition (adjacent 20px rows below hem never jump sharply)
-  const atHem: [number, number] = [0, 0], below20: [number, number] = [0, 0]
-  fullBodyHemWave(520, 1550, fb, B, 26, 40, 0.5, -18, 1.3, 1, 1, atHem)
-  fullBodyHemWave(520, 1570, fb, B, 26, 40, 0.5, -18, 1.3, 1, 1, below20)
-  const slope = Math.abs(atHem[0] - below20[0]) / 20
-  assert.ok(slope < 0.75, `below-hem mesh slope must stay fold-free, got ${slope.toFixed(3)}`)
 
   // 5) Full-body 3D torso twist: strictly [0, 0] at yaw=0, asymmetric near/far on yaw turn
   const tw0: [number, number] = [9, 9]

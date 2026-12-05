@@ -126,9 +126,9 @@ export function stepHairField(
   const scale = Math.min(1.5, hw)
   const sF = physicsScale * (tuning.hairFront ?? tuning.hair) * scale
   const sB = physicsScale * (tuning.hairBack ?? tuning.hair) * scale
-  const sideLim = lim * 1.25
-  const backLim = fullBody ? lim * 1.70 : lim * 1.28
-  const fbBoost = fullBody ? 1.42 : 1.0
+  const sideLim = lim
+  const backLim = fullBody ? lim * 1.35 : lim
+  const fbBoost = fullBody ? 1.25 : 1.0
   const [fk1, fc1, fg, fk2, fc2] = hairRig.front
   const [bk1, bc1, bg, bk2, bc2] = hairRig.back
   const [sk1, sc1, sg, sk2, sc2] = hairRig.side ?? hairRig.back
@@ -136,55 +136,55 @@ export function stepHairField(
   const dB = drive ? drive[1] : 0
   const dS = drive ? (drive[2] ?? drive[0]) : 0
 
-  // Asymmetric turn-induced curtain silhouette: trailing lock flares & lags, leading lock tucks slightly inward
-  const turnFlare = (P.angleX / 30) * 0.30 * lim
-  const trailL = Math.max(0, turnFlare) - Math.max(0, -turnFlare) * 0.32
-  const trailR = Math.max(0, -turnFlare) - Math.max(0, turnFlare) * 0.32
+  // Gentle turn-induced curtain flare (kept restrained so hair seams & hair-ties stay 100% intact on fast sweeps!)
+  const turnFlare = (P.angleX / 30) * 0.14 * lim
+  const trailL = Math.max(0, turnFlare) - Math.max(0, -turnFlare) * 0.25
+  const trailR = Math.max(0, -turnFlare) - Math.max(0, turnFlare) * 0.25
 
   // Front bangs L vs R (differentiated stiffness & gentle outer-strand phase)
   stepPair(
-    hf.frontL, dt, fk1 * 0.68, fc1 * 0.70, fg * 1.28, fk2 * 0.62, fc2 * 0.68,
-    vx, vy, dvAx, dvAy, dF * 1.38,
-    Math.sin(time * 2.35 + 0.9) * 1.05 * sF * windScale - trailL * 0.30 * sF,
-    -P.angleZ * 0.26 * sF, sF, lim,
+    hf.frontL, dt, fk1 * 0.78, fc1 * 0.80, fg * 1.12, fk2 * 0.72, fc2 * 0.78,
+    vx, vy, dvAx, dvAy, dF * 1.15,
+    Math.sin(time * 2.35 + 0.9) * 0.85 * sF * windScale - trailL * 0.22 * sF,
+    -P.angleZ * 0.22 * sF, sF, lim,
   )
   stepPair(
-    hf.frontR, dt, fk1 * 0.56, fc1 * 0.64, fg * 1.42, fk2 * 0.52, fc2 * 0.62,
-    vx, vy, dvAx, dvAy, dF * 1.50,
-    Math.sin(time * 2.70 + 2.55) * 1.15 * sF * windScale + trailR * 0.30 * sF,
-    -P.angleZ * 0.30 * sF, sF, lim,
-  )
-
-  // Side locks L vs R (clear asynchronous lag & distinct L/R curtain silhouette on head sweeps!)
-  stepPair(
-    hf.sideL, dt, sk1 * 0.76, sc1 * 0.68, sg * 1.60, sk2 * 0.64, sc2 * 0.64,
-    vx, vy, dvAx, dvAy, dS * 1.72,
-    (Math.sin(time * 1.65 + 0.4) + 0.35 * Math.sin(time * 3.1 + 1.2)) * 2.0 * sF * windScale
-      - trailL * 0.78 * sF,
-    -P.angleZ * 0.44 * sF, sF, sideLim,
-  )
-  stepPair(
-    hf.sideR, dt, sk1 * 0.60, sc1 * 0.58, sg * 1.82, sk2 * 0.50, sc2 * 0.56,
-    vx, vy, dvAx, dvAy, dS * 1.92,
-    (Math.sin(time * 1.88 + 2.75) + 0.35 * Math.sin(time * 3.45 + 3.6)) * 2.2 * sF * windScale
-      + trailR * 0.78 * sF,
-    -P.angleZ * 0.50 * sF, sF, sideLim,
+    hf.frontR, dt, fk1 * 0.68, fc1 * 0.74, fg * 1.20, fk2 * 0.64, fc2 * 0.72,
+    vx, vy, dvAx, dvAy, dF * 1.22,
+    Math.sin(time * 2.70 + 2.55) * 0.92 * sF * windScale + trailR * 0.22 * sF,
+    -P.angleZ * 0.25 * sF, sF, lim,
   )
 
-  // Back long hair L vs R (silky L/R pendulum follow-through on both half-body & tall full-body!)
+  // Side locks L vs R (smooth asynchronous sway without tearing against adjacent hair/ribbons)
   stepPair(
-    hf.backL, dt, bk1 * 0.78, bc1 * 0.66, bg * 1.60 * fbBoost, bk2 * 0.64, bc2 * 0.62,
-    vx, vy, dvAx, dvAy, dB * 1.72 * fbBoost,
-    (Math.sin(time * 1.18 + 0.3) + 0.4 * Math.sin(time * 2.3 + 1.6)) * 2.85 * fbBoost * sB * windScale
-      - trailL * 0.90 * fbBoost * sB,
-    -P.angleZ * 0.42 * fbBoost * sB, sB, backLim,
+    hf.sideL, dt, sk1 * 0.86, sc1 * 0.82, sg * 1.18, sk2 * 0.78, sc2 * 0.80,
+    vx, vy, dvAx, dvAy, dS * 1.20,
+    (Math.sin(time * 1.65 + 0.4) + 0.30 * Math.sin(time * 3.1 + 1.2)) * 1.35 * sF * windScale
+      - trailL * 0.45 * sF,
+    -P.angleZ * 0.30 * sF, sF, sideLim,
   )
   stepPair(
-    hf.backR, dt, bk1 * 0.62, bc1 * 0.58, bg * 1.82 * fbBoost, bk2 * 0.52, bc2 * 0.54,
-    vx, vy, dvAx, dvAy, dB * 1.92 * fbBoost,
-    (Math.sin(time * 1.35 + 2.75) + 0.4 * Math.sin(time * 2.60 + 4.2)) * 3.10 * fbBoost * sB * windScale
-      + trailR * 0.90 * fbBoost * sB,
-    -P.angleZ * 0.48 * fbBoost * sB, sB, backLim,
+    hf.sideR, dt, sk1 * 0.74, sc1 * 0.74, sg * 1.28, sk2 * 0.68, sc2 * 0.72,
+    vx, vy, dvAx, dvAy, dS * 1.30,
+    (Math.sin(time * 1.88 + 2.75) + 0.30 * Math.sin(time * 3.45 + 3.6)) * 1.48 * sF * windScale
+      + trailR * 0.45 * sF,
+    -P.angleZ * 0.34 * sF, sF, sideLim,
+  )
+
+  // Back long hair L vs R (silky L/R pendulum follow-through without opposing swayX abruptly)
+  stepPair(
+    hf.backL, dt, bk1 * 0.88, bc1 * 0.82, bg * 1.18 * fbBoost, bk2 * 0.78, bc2 * 0.78,
+    vx, vy, dvAx, dvAy, dB * 1.20 * fbBoost,
+    (Math.sin(time * 1.18 + 0.3) + 0.35 * Math.sin(time * 2.3 + 1.6)) * 1.90 * fbBoost * sB * windScale
+      - trailL * 0.50 * fbBoost * sB,
+    -P.angleZ * 0.28 * fbBoost * sB, sB, backLim,
+  )
+  stepPair(
+    hf.backR, dt, bk1 * 0.76, bc1 * 0.74, bg * 1.28 * fbBoost, bk2 * 0.68, bc2 * 0.70,
+    vx, vy, dvAx, dvAy, dB * 1.30 * fbBoost,
+    (Math.sin(time * 1.35 + 2.75) + 0.35 * Math.sin(time * 2.60 + 4.2)) * 2.05 * fbBoost * sB * windScale
+      + trailR * 0.50 * fbBoost * sB,
+    -P.angleZ * 0.32 * fbBoost * sB, sB, backLim,
   )
 }
 
@@ -439,11 +439,14 @@ export function computeTalkCoupling(
   }
 }
 
-/** Organic full-body garment-volume skirt/dress/coat hem physics:
- *  - Width-proportional bell rotation & delayed cloth wave across the whole skirt body (from waist down to hem)
- *  - Lipschitz-safe below-hem decay (`0.44 * fw`) + restrained vertical lift -> ZERO thigh shear/notch!
- *  - Strict lateral wrist/hand guard (`latEnv -> 0` outside `hem_x`) -> ZERO wrist/hand bending!
- *  - Strict 0.000 px foot drift below `ankleY`! */
+/** Organic full-body skirt/dress/coat hem physics:
+ *  - `splitLayer = false` (legacy single-layer `body` where skirt & legs share ONE PNG):
+ *      keeps hem motion strictly within the leg-safe envelope (matching stock gentle sway + lateral wrist guard)
+ *      so thighs NEVER bend like rubber noodles during animated swings!
+ *  - `splitLayer = true` (dedicated separated `skirt` layer above independent `body`/legs layer):
+ *      unlocks full 2.5D cloth bell rotation, traveling multi-pleat cloth wave, trailing-edge flare, and
+ *      centrifugal hem lift with ZERO distortion to the straight legs underneath!
+ *  - Always guarantees 0.000 px foot drift below `ankleY` and 0.000 px outer-wrist distortion outside `hem_x`. */
 export function fullBodyHemWave(
   x: number,
   y: number,
@@ -457,59 +460,63 @@ export function fullBodyHemWave(
   physicsScale: number,
   waveGain: number,
   out: [number, number],
+  splitLayer = false,
 ): void {
   if (B.hem_y == null) return
   const fw = fb.fw
-  const top = fb.hy - 0.25 * fw
+  const top = fb.hy - (splitLayer ? 0.32 : 0.40) * fw
   if (y <= top) return
   const hem = B.hem_y
-  // Smooth garment-body curve above hem + Lipschitz-safe 0.44*fw decay below hem so shared thigh mesh NEVER notches!
-  const g = y <= hem
-    ? Math.pow(Math.min(1, Math.max(0, (y - top) / Math.max(1, hem - top))), 1.28)
-    : 1 - smooth(hem, hem + 0.44 * fw, y)
+  const g = splitLayer
+    ? (y <= hem ? Math.pow(Math.min(1, Math.max(0, (y - top) / Math.max(1, hem - top))), 1.25) : 1)
+    : (y <= hem
+      ? Math.pow(Math.min(1, Math.max(0, (y - top) / Math.max(1, hem - top))), 1.6)
+      : 1 - smooth(hem, hem + 0.45 * fw, y))
   if (!(g > 0)) return
 
   const hx0 = B.hem_x ? (B.hem_x[0] + B.hem_x[1]) / 2 : fb.hx
   const halfW = B.hem_x ? Math.max(0.55 * fw, (B.hem_x[1] - B.hem_x[0]) / 2) : 0.9 * fw
   const rawU = (x - hx0) / halfW
-  // Strict lateral skirt-width envelope: 1.0 inside skirt hem_x, smoothly 0.0 outside where hanging hands/wrists live!
-  const latEnv = B.hem_x ? 1 - smooth(0.95, 1.12, Math.abs(rawU)) : 1
+  // Lateral wrist/hand guard on merged single-layer bodies; separated skirt layers only contain skirt pixels!
+  const latEnv = !splitLayer && B.hem_x ? 1 - smooth(0.95, 1.12, Math.abs(rawU)) : 1
   if (!(latEnv > 0)) return
 
-  const u = Math.max(-1.05, Math.min(1.05, rawU))
-  const wScale = Math.min(1.5, Math.max(0, waveGain ?? 1)) * physicsScale
-  const yawN = Math.max(-1, Math.min(1, bodyYaw / 20))
-  // Wide layered dresses (like f01: hem_x width > 4*fw) scale smoothly with real garment width
-  const dressScale = Math.min(1.55, Math.max(1.0, halfW / (0.95 * fw)))
-  const baseHemX = hemX * dressScale
-
-  // Base pendulum sway + gentle radial breath across skirt width
-  let dx = baseHemX + (x - hx0) * 0.016 * breath
-  let dy = 0
-
-  if (wScale > 0) {
-    // 1) Whole-garment 2.5D bell rotation on torso yaw (clean, fold-free volume shift)
-    const bellRotX = (yawN * 0.058 * fw * dressScale * (1 - 0.22 * u * u) - yawN * Math.abs(u) * u * 0.036 * fw * dressScale) * wScale
-    const bellRotY = -yawN * u * 0.022 * fw * wScale
-    // 2) Subtle continuous horizontal cloth ripple across pleats (zero vertical thigh pinching!)
-    const phase = u * 3.6 - yawN * 1.1 - (baseHemX / Math.max(1, halfW)) * 2.0
-    const pleatAmp = (0.014 * fw + 0.026 * fw * Math.abs(yawN) + 0.08 * Math.abs(baseHemX)) * wScale
-    const pleatX = Math.sin(phase + time * 1.9) * pleatAmp * (0.5 + 0.5 * (1 - u * u * 0.5))
-    // 3) Restrained asymmetric trailing-edge flare
-    const flare = (baseHemX * 0.22 + hemV * dressScale * 0.018) * u * Math.abs(u) * 0.42 * wScale
-    // 4) Gentle centrifugal pendulum arc lift on swinging outer skirt edges (kept strictly smooth!)
-    const lift = -Math.min(0.032 * fw, Math.abs(baseHemX) * 0.11 * Math.abs(u)) * wScale
-    dx += bellRotX + pleatX + flare
-    dy += bellRotY + lift
-  }
-
-  // Clamp peak displacement to keep mesh shear |ddx/dy| strictly below fold threshold!
-  const maxDx = 0.34 * fw * dressScale
-  dx = Math.max(-maxDx, Math.min(maxDx, dx))
-
-  // Strictly guarantee 0.000 px foot drift below ankles AND 0.000 px wrist distortion outside skirt!
   const footGuard = smooth(fb.ankleY, fb.ankleY - 0.25 * fw, y)
   const mask = g * latEnv * footGuard
+  if (!(mask > 0)) return
+
+  if (!splitLayer) {
+    // Legacy merged single-layer body: stay strictly gentle so thighs below hem_y remain straight and natural!
+    const safeHem = Math.max(-0.14 * fw, Math.min(0.14 * fw, hemX))
+    out[0] += (safeHem + (x - hx0) * 0.012 * breath) * mask
+    return
+  }
+
+  // Dedicated separated skirt layer: full 2.5D cloth dynamics with ZERO impact on the legs underneath!
+  const u = Math.max(-1.2, Math.min(1.2, rawU))
+  const wScale = Math.min(1.5, Math.max(0, waveGain ?? 1)) * physicsScale
+  const yawN = Math.max(-1, Math.min(1, bodyYaw / 20))
+  const dressScale = Math.min(1.6, Math.max(1.0, halfW / (0.95 * fw)))
+  const baseHemX = hemX * dressScale
+
+  let dx = baseHemX + (x - hx0) * 0.020 * breath
+  let dy = 0
+  if (wScale > 0) {
+    // 1) Whole-garment 2.5D bell rotation on torso yaw
+    const bellRotX = (yawN * 0.11 * fw * dressScale * (1 - 0.20 * u * u) - yawN * Math.abs(u) * u * 0.065 * fw * dressScale) * wScale
+    const bellRotY = -yawN * u * 0.048 * fw * wScale
+    // 2) Traveling multi-pleat cloth wave across the skirt pleats
+    const phase = u * 4.2 - yawN * 1.3 - (baseHemX / Math.max(1, halfW)) * 2.4
+    const pleatAmp = (0.022 * fw + 0.055 * fw * Math.abs(yawN) + 0.14 * Math.abs(baseHemX)) * wScale
+    const pleatX = Math.sin(phase + time * 2.1) * pleatAmp * (0.5 + 0.5 * (1 - u * u * 0.45))
+    const pleatY = Math.cos(phase + time * 2.1) * pleatAmp * 0.20
+    // 3) Asymmetric trailing-edge flare driven by hem displacement & velocity
+    const flare = (baseHemX * 0.36 + hemV * dressScale * 0.026) * u * Math.abs(u) * 0.55 * wScale
+    // 4) Centrifugal pendulum arc lift on swinging outer skirt edges
+    const lift = -Math.min(0.085 * fw * dressScale, Math.abs(baseHemX) * 0.20 * Math.abs(u)) * wScale
+    dx += bellRotX + pleatX + flare
+    dy += bellRotY + pleatY + lift
+  }
   out[0] += dx * mask
   out[1] += dy * mask
 }

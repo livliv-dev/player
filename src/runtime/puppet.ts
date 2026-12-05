@@ -628,6 +628,10 @@ export class Puppet {
   private fbm = { hs: 0, hv: 0, tilt: 0, tanTilt: 0, hem: 0, hemV: 0, breath: 0 }
   /** body layers take the hips' tilt and the hem on top (deform sets it per layer; hair has its own chains) */
   private fbParts = false
+  /** full-body hem mode for current layer: 'split' on dedicated skirt layer, 'merged' on single-layer body, 'none' on legs beneath split skirt */
+  private fbHemMode: 'none' | 'merged' | 'split' = 'none'
+  /** true when the loaded full-body model has a separated skirt layer above body/legs */
+  private hasSplitSkirt = false
   /** a full-body model's pose, worked out once per change (bodyOffset runs for every vertex): the waist's and the
    *  ankles' turns (rad, with their cos / sin), the hips' shift, the crouch and the dip (model px) */
   private pv = { roll: NaN, yaw: NaN, cr: NaN, dp: NaN, mx: NaN, hs: NaN, tilt: NaN, aw: 0, cw: 1, sw: 0, aa: 0, ca: 1, sa: 0, x: 0, y: 0, dip: 0 }
@@ -997,6 +1001,7 @@ export class Puppet {
     this.expr = {}
     this.resetMouth(); this.talkLeft = 0
     this.fb = model.anchors.body ? fullBody(model.anchors, model.canvas) : null
+    this.hasSplitSkirt = !!this.fb && this.layers.some((L) => L.def.id === 'skirt' || L.def.role === 'skirt')
     this.cutBottom = !this.fb && model.anchors.bottom_y >= model.canvas[1] - 4
     // all that carries over from frame to frame starts again: nothing of the model before moves this one (and a NaN
     // in the torso's smoothing once stayed there for good, whatever was loaded next)
@@ -1498,10 +1503,6 @@ export class Puppet {
       C.acc[0] += (ax - C.acc[0]) * ks; C.acc[1] += (ay - C.acc[1]) * ks
       const cr = Math.cos(-C.rho), sr = Math.sin(-C.rho)
       const lax = C.acc[0] * cr - C.acc[1] * sr, lay = C.acc[0] * sr + C.acc[1] * cr
-      const lvx = C.V[0] * cr - C.V[1] * sr, lvy = C.V[0] * sr + C.V[1] * cr
-      const velDrag = (this.hairWave ?? 1) > 0 && this.physicsScale > 0 ? 0.36 * Math.min(1.5, this.hairWave ?? 1) : 0
-      const dvx = Math.max(-1800, Math.min(1800, lvx)) * velDrag
-      const dvy = Math.max(-1800, Math.min(1800, lvy)) * velDrag
       let bias = 0
       for (const [k, v] of Object.entries(d.bias || {})) bias += v * this.exprValue(k)
       const turn = -C.rho * d.hang + (bias * Math.PI) / 180, ct = Math.cos(turn), st = Math.sin(turn)
@@ -1512,7 +1513,7 @@ export class Puppet {
         const s = C.s[j], k = d.k[0] + (d.k[1] - d.k[0]) * s
         const tx = R[2 * j] - R[0], ty = R[2 * j + 1] - R[1]
         const gx = R[0] + tx * ct - ty * st + wind * s, gy = R[1] + tx * st + ty * ct
-        const fx = k * (gx - p[2 * j]) - d.drive * g * (lax + dvx * s), fy = k * (gy - p[2 * j + 1]) - d.drive * g * (lay + dvy * s)
+        const fx = k * (gx - p[2 * j]) - d.drive * g * lax, fy = k * (gy - p[2 * j + 1]) - d.drive * g * lay
         const nx = p[2 * j] + (p[2 * j] - q[2 * j]) * damp + fx * dt * dt
         const ny = p[2 * j + 1] + (p[2 * j + 1] - q[2 * j + 1]) * damp + fy * dt * dt
         q[2 * j] = p[2 * j]; q[2 * j + 1] = p[2 * j + 1]; p[2 * j] = nx; p[2 * j + 1] = ny
@@ -1584,9 +1585,10 @@ export class Puppet {
     let u2 = u * cy + z * sy
     const z2 = -u * sy + z * cy
     let v2 = v * cp - z2 * sp
-    // Cheek/jaw contour 3D perspective taper ONLY outside the eyes so the far eye stays wide & readable!
+    // Cheek/jaw contour 3D perspective taper strictly inside the skull/jaw silhouette (never pulls distant rigid twin-tail roots!)
     if (reliefOn && Math.abs(sy) > 1e-4) {
-      const jawOuter = Math.max(smooth(0.56, 0.94, Math.abs(u)), smooth(0.18, 0.62, v))
+      const headMask = 1 - smooth(0.95, 1.25, Math.hypot(u, v))
+      const jawOuter = Math.max(smooth(0.56, 0.94, Math.abs(u)), smooth(0.18, 0.62, v)) * headMask
       if (jawOuter > 0) {
         const kP = 0.16 * jawOuter * Math.min(1.5, this.facialRelief ?? 1)
         const zYaw = Math.max(-0.45, Math.min(0.45, -u * sy))
@@ -1757,32 +1759,45 @@ export class Puppet {
       const band = y < fb.hy ? smooth(fb.hy - 1.3 * fw, fb.hy - 0.2 * fw, y) : below
       out[1] += m.tanTilt * (x - fb.hx) * band
     }
-    fullBodyHemWave(x, y, fb, B, m.hem, m.hemV, m.breath, this.body.yaw, this.time, this.physicsScale, this.fullBodyWave ?? 1, out)
+    if (this.fbHemMode !== 'none') {
+      fullBodyHemWave(
+        x, y, fb, B, m.hem, m.hemV, m.breath, this.body.yaw, this.time,
+        this.physicsScale, this.fullBodyWave ?? 1, out, this.fbHemMode === 'split',
+      )
+    }
   }
 
   /** a full-body model's springs, one sub-step: the hips follow the upper body and shift their weight a little by
-   *  themselves, the hem hangs behind the hips, waist turn and torso yaw. physicsScale scales all of it (0: they rest) */
+   *  themselves; when a dedicated skirt layer exists, the hem responds richly to waist/yaw inertia without touching legs,
+   *  otherwise stays strictly within the stock straight-leg envelope. physicsScale scales all of it (0: they rest) */
   private stepFb(dt: number) {
     const fb = this.fb!, m = this.fbm, t = this.time, A = this.model.anchors, fw = fb.fw, k = this.physicsScale
     const v = this.fbPose()
-    const fbWave = (this.fullBodyWave ?? 1) > 0 ? Math.min(1.5, this.fullBodyWave ?? 1) : 0
-    const hipMul = 1 + 0.62 * fbWave
-    const slide = (this.body.yaw / 30) * FB_GAIN * 1.4 * fw * 0.20, leanMove = Math.sin(v.aw) * (fb.hy - A.neck_y)
+    const split = !!this.hasSplitSkirt
+    const fbWave = split && (this.fullBodyWave ?? 1) > 0 ? Math.min(1.5, this.fullBodyWave ?? 1) : 0
+    const slide = (this.body.yaw / 30) * FB_GAIN * 1.4 * fw * 0.16, leanMove = Math.sin(v.aw) * (fb.hy - A.neck_y)
     const idle = FB_HIP_IDLE * fw * (Math.sin((t * 2 * Math.PI) / 8.6) * 0.75 + Math.sin((t * 2 * Math.PI) / 3.9 + 1.1) * 0.25)
-    const target = k * ((FB_HIP_SLIDE * slide - FB_HIP_BACK * leanMove) * hipMul + this.fbIdle * idle)
+    const target = k * (FB_HIP_SLIDE * slide - FB_HIP_BACK * leanMove + this.fbIdle * idle)
     m.hv += (-FB_HIP_K * (m.hs - target) - FB_HIP_C * m.hv) * dt
     m.hs += m.hv * dt
-    m.tilt = -FB_HIP_TILT * hipMul * Math.max(-1.45, Math.min(1.45, m.hs / (FB_HIP_REACH * fw)))
+    m.tilt = -FB_HIP_TILT * Math.max(-1.2, Math.min(1.2, m.hs / (FB_HIP_REACH * fw)))
     m.tanTilt = Math.tan(m.tilt)
     if (this.model.anchors.body!.hem_y == null) return
     m.breath = Math.sin(t * 1.7) * k  // the hem's slow breath across its width (partsOffset)
-    const waistDrive = (fb.hy - A.neck_y) * Math.sin(v.aw) * 0.34 * fbWave
-    const yawDrive = slide * 0.72 * fbWave
-    const push = -k * FB_HEM_LAG * (1 + 0.50 * fbWave) * (m.hs + (fb.ankleY - fb.hy) * Math.sin(v.aa) * 0.6 + waistDrive + yawDrive)
-    const wind = k * FB_HEM_WIND * (1 + 0.55 * fbWave) * fw * (Math.sin(t * 1.3) + 0.5 * Math.sin(t * 2.9 + 0.6))
-    const hemLim = FB_HEM_MAX * (1 + 0.28 * fbWave) * fw
-    m.hemV += (-FB_HEM_K * (m.hem - push - wind) - FB_HEM_C * 0.88 * m.hemV - m.hv * 0.36 * fbWave) * dt
-    m.hem = Math.max(-hemLim, Math.min(hemLim, m.hem + m.hemV * dt))
+    if (split) {
+      const waistDrive = (fb.hy - A.neck_y) * Math.sin(v.aw) * 0.42 * fbWave
+      const yawDrive = slide * 1.15 * fbWave
+      const push = -k * FB_HEM_LAG * (1 + 0.85 * fbWave) * (m.hs + (fb.ankleY - fb.hy) * Math.sin(v.aa) * 0.6 + waistDrive + yawDrive)
+      const wind = k * FB_HEM_WIND * (1 + 0.85 * fbWave) * fw * (Math.sin(t * 1.3) + 0.5 * Math.sin(t * 2.9 + 0.6))
+      const hemLim = FB_HEM_MAX * (1 + 0.55 * fbWave) * fw
+      m.hemV += (-FB_HEM_K * (m.hem - push - wind) - FB_HEM_C * 0.78 * m.hemV - m.hv * 0.55 * fbWave) * dt
+      m.hem = Math.max(-hemLim, Math.min(hemLim, m.hem + m.hemV * dt))
+    } else {
+      const push = -k * FB_HEM_LAG * (m.hs + (fb.ankleY - fb.hy) * Math.sin(v.aa) * 0.6)
+      const wind = k * FB_HEM_WIND * fw * (Math.sin(t * 1.3) + 0.5 * Math.sin(t * 2.9 + 0.6))
+      m.hemV += (-FB_HEM_K * (m.hem - push - wind) - FB_HEM_C * m.hemV) * dt
+      m.hem = Math.max(-FB_HEM_MAX * fw, Math.min(FB_HEM_MAX * fw, m.hem + m.hemV * dt))
+    }
   }
 
   /** torso lags the head; the chest spring lags the torso (only when the rig asks for it) */
@@ -2052,8 +2067,11 @@ export class Puppet {
       softC = Math.cos(roll); softS = Math.sin(roll)
       if (!this.kfOff) this.softRoll = [softC, softS]
     }
+    const hasSplitSkirt = !!this.fb && (this.hasSplitSkirt || this.layers.some((X) => X.def.id === 'skirt' || X.def.role === 'skirt'))
     for (const L of this.layers) {
+      const isSplitSkirt = L.def.id === 'skirt' || L.def.role === 'skirt'
       this.fbParts = !!this.fb && L.def.group === 'body'
+      this.fbHemMode = !this.fb || L.def.group !== 'body' ? 'none' : hasSplitSkirt ? (isSplitSkirt ? 'split' : 'none') : 'merged'
       // a layer not drawn this frame (an expression that is off, closed lashes on an open eye) is not moved either;
       // measuring keyforms needs every layer where the rig puts it
       if (!this.kfOff && !this.shown(L)) continue
@@ -2145,12 +2163,7 @@ export class Puppet {
           place(x, y, L.wHold && holdK > 0 ? L.wHead[i] * (1 - holdK * L.wHold[i]) : L.wHead[i],
             (fringeL === 1 ? L.dep[i] : L.dep[i] * fringeL) + gz,
             L.wPhys1[i], L.wPhys2[i], L.wFront[i])
-          if (swayX !== 0 && L.wSway[i] > 0) {
-            // Asymmetric L/R sway modulation: trailing side swings more freely than leading side so long hair parts organically!
-            const uS = (x - A.head.cx) / Math.max(1, A.head.rx)
-            const lrScale = waveOn ? (1 + 0.28 * Math.tanh(uS * Math.sign(swayX))) : 1
-            pt[0] += swayX * lrScale * L.wSway[i]
-          }
+          if (swayX !== 0 && L.wSway[i] > 0) pt[0] += swayX * L.wSway[i]
         }
         if (L.skin) { this.skinOffset(L.skin, i, so); pt[0] += so[0]; pt[1] += so[1] }
         let X = pt[0], Y = pt[1]
