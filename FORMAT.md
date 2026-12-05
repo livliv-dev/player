@@ -7,9 +7,10 @@ that [livliv.ai](https://livliv.ai) exports and that LivLiv Player (`@livliv-dev
 - JSON Schema: [`schema/livliv-model-v4.json`](schema/livliv-model-v4.json) (`model.json`, the newest 4.x) and
   [`schema/livliv-keyforms-v1.json`](schema/livliv-keyforms-v1.json) (`keyforms.json`). Each 4.x from 4.2 on also has
   a copy of its own that stays as it is: [`livliv-model-v4.2.json`](schema/livliv-model-v4.2.json),
-  [`livliv-model-v4.3.json`](schema/livliv-model-v4.3.json).
+  [`livliv-model-v4.3.json`](schema/livliv-model-v4.3.json),
+  [`livliv-model-v4.4.json`](schema/livliv-model-v4.4.json).
 - The format before this one: [FORMAT-v3.md](FORMAT-v3.md). Players read it forever.
-- Status: 4.3.
+- Status: 4.4.
 
 The key words MUST, SHOULD and MAY are used as in RFC 2119.
 
@@ -56,7 +57,9 @@ All coordinates are pixels of the drawing (`canvas`): origin top left, y down.
 | `canvas` | `[width, height]` | yes | integers, 16–8192 |
 | `profile` | object | | §5 |
 | `rig` | object | | rig settings (Appendix C); a missing one takes the player's default |
-| `tuning` | object | | the owner's feel settings, 1 = default (§5) |
+| `tuning` | object | | the owner's feel settings, 1 = default (§5); 4.4 adds `lash_bounce` |
+| `brow_style` | object | | 4.4: optional `{ over_bangs_alpha, curve: [inner, mid, outer] }` |
+| `toggles` | object[] | | 4.4: optional toggle slots `{ id, group?, default?, label?, hotkey? }`, orthogonal to `expressions` |
 | `anchors` | object | yes | where the head, face, neck, eyes … are (§5) |
 | `expressions` | array | | §6; `[]` when missing |
 | `layers` | array | yes | §7, in drawing order (bottom first) |

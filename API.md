@@ -338,7 +338,8 @@ grey smear for a few frames of every blink. Either way a frame with the eyes ope
   Kept across loads. `Player` only: VRM and PNGTuber characters blink their own way.
 - `snapshot()`: the pose as it is now, as a PNG data URL (with the mark).
 - `getPose()`, `onFrame`, `renderPose()`: the pose as drawn, to record it or show it again, see [Recorded poses](#recorded-poses).
-- `getAnchor('head' | 'body')`: where the head or the torso was drawn, see [Attachment points](#attachment-points).
+- `getAnchor('head' | 'body' | 'eyes' | 'crown')`: where the head, torso, eye center or crown was drawn, see [Attachment points](#attachment-points).
+- `toggles` / `setToggles(patch)`: active toggle slot states (`Record<string, boolean>`) and smooth batch switching (enforcing toggle groups, orthogonal to expressions); `model.toggles` lists the model's toggle metadata (`id`, `group`, `defaultOn`, `label`, `hotkey`).
 - `canvasToModel(x, y)`: a point on the canvas (CSS px from its top left) in the model's own px, as the last frame drew it.
 - `poke(x, y, strength = 1)`: a flick at a point in the model's px: the swinging pieces near it are thrown (a tap on a twin
   tail). Returns how many it moved: none on a model without any.
@@ -740,7 +741,7 @@ output.pause()                                     // another player with the sa
 output.renderPose(frames[i], 1 / 30, [1080, 1920])
 ```
 
-A `PlaybackPose` is `{ params, move, expr, view }`: the final params (the idle motion, drivers, actions and the
+A `PlaybackPose` is `{ params, move, expr, view, toggles? }`: the final params (the idle motion, drivers, actions and the
 response profile done), the picture's `move` (`x`, `y` shares of the canvas, y up, and a scale `s`, with actions and
 the talking bob in it), each expression's weight as shown (0..1) and the view. It is a copy, safe to keep or send as
 JSON.
@@ -791,7 +792,7 @@ A profile is read when it is assigned, and the getters give a copy: to change on
 
 ## Attachment points
 
-`getAnchor('head' | 'body')` says where the head or the torso was drawn in the last frame, to put something on the
+`getAnchor('head' | 'body' | 'eyes' | 'crown')` says where the head, torso, eye center or crown was drawn in the last frame, to put something on the
 character that follows it (a hat, a sticker, a name tag): `{ x, y, rotation, scale }`, with `x`, `y` shares of the
 canvas from its top left, `rotation` in radians (clockwise) and `scale` a width that fits there (about the head's, or
 the shoulders' for the torso) as a share of the canvas's width. Call it after a frame, in `onFrame` for one. It is null

@@ -23,8 +23,10 @@ import { CROUCH_CAM, FB_ANKLE, FB_ANKLE_BAND, FB_CAM_SWAY, FB_GAIN, FB_HEM_C, FB
   fitBox, fullBody, type BodyAnchors, type Fit, type FullBody } from './fullbody'
 import { BLINK_HOLD, PARAM_RANGES, blinkOpen, blinkOver, defaultParams, defaultTuning, eyeFade, ownTuning, smooth, type Params, type Tuning } from './params'
 import { DENT_R, REACT_GAP, REACT_POOL_MAX, REACT_SEED, SoftRig, TAKE, dentNorm, fieldOf, foldCap, latticeBox, meshSlope, pullSlopes, moveVertices, partsGains, partsOn, reactionDraw, reactionGoesOn, reactionIds, reactionOn, reactionPick, reactionRun, readParts, seeded, softRandom, stepReactions, vertexData, withinBudget, type PartDef, type PartsGains, type ReactFace, type ReactionIds, type TouchReaction } from './parts'
+import { LashSpring, browCurveDelta, sanitizeBrowStyle, type BrowStyle } from './facial'
+import { TOGGLE_FADE, ToggleStore, type ToggleDef, type ToggleInfo } from './toggles'
 
-export { BLINK_HOLD, PARAM_RANGES, blinkOpen, blinkOver, defaultParams, defaultTuning, eyeFade, smooth, type Params, type Tuning }
+export { BLINK_HOLD, PARAM_RANGES, TOGGLE_FADE, blinkOpen, blinkOver, defaultParams, defaultTuning, eyeFade, smooth, type BrowStyle, type Params, type ToggleDef, type ToggleInfo, type Tuning }
 
 export interface LayerDef {
   id: string; name: string; texture: string
@@ -80,33 +82,6 @@ type Box = [number, number, number, number]
  *  ModelDef, the v3 shape */
 export { FORMAT, FORMAT_VERSION, LEGACY_FORMAT, readModel } from './format'
 /** a model as the runtime draws it: model.json v3 as it is, or v4 lowered to it (format.ts readModel) */
-/** fade duration for a toggle layer switching on or off (s) */
-export const TOGGLE_FADE = 0.18
-/** snapshot of one toggle slot on the loaded model */
-export interface ToggleInfo { id: string; group: string | null; on: boolean; defaultOn: boolean }
-/** optional brow rendering & 3-point curve shaping (format 4.4):
- *  - `over_bangs_alpha`: opacity of neutral `brows` over the bangs (0..1; 1 = opaque default, leaves expr_brows/brow_tex intact)
- *  - `curve`: [inner, mid, outer] signed shaping weights (-1..1; applied only on models with anchors.brow_lines, 0 at rest) */
-export interface BrowStyle { over_bangs_alpha?: number; curve?: [number, number, number] }
-
-function sanitizeBrowStyle(s: BrowStyle | null | undefined): BrowStyle | null {
-  if (!s || typeof s !== 'object') return null
-  const out: BrowStyle = {}
-  if (typeof s.over_bangs_alpha === 'number' && Number.isFinite(s.over_bangs_alpha)) {
-    const a = Math.min(1, Math.max(0, s.over_bangs_alpha))
-    if (a < 1) out.over_bangs_alpha = a
-  }
-  if (Array.isArray(s.curve) && s.curve.length === 3 && s.curve.every((v) => typeof v === 'number' && Number.isFinite(v))) {
-    const c: [number, number, number] = [
-      Math.min(1, Math.max(-1, s.curve[0])),
-      Math.min(1, Math.max(-1, s.curve[1])),
-      Math.min(1, Math.max(-1, s.curve[2])),
-    ]
-    if (c[0] !== 0 || c[1] !== 0 || c[2] !== 0) out.curve = c
-  }
-  return out.over_bangs_alpha !== undefined || out.curve !== undefined ? out : null
-}
-
 export interface ModelDef {
   format: string; version: number; name: string; canvas: [number, number]
   anchors: {
@@ -132,6 +107,8 @@ export interface ModelDef {
   tuning?: Partial<Tuning>
   /** optional brow transparency over bangs & 3-point curved brow shaping (format 4.4; ignored by pre-0.7 players) */
   brow_style?: BrowStyle
+  /** optional model-level toggle slots (format 4.4; single source of truth for group, default, labels, hotkey) */
+  toggles?: ToggleDef[]
   /** labels: every language's name (v4), label the one picked for this page */
   expressions?: { id: string; label: string; labels?: Labels; key?: string }[]
   /** class.input: what the build saw in the picture, read by lidCurveFits */
@@ -628,15 +605,12 @@ export class Puppet {
   expr: Record<string, number> = {}
   /** displayed smile: eases toward params.smile so switching it never pops */
   smileShown = 0
-  /** toggle slots declared by the loaded model's layers (LayerDef.toggle), orthogonal to expressions */
-  private toggleDefs: { id: string; group: string | null; defaultOn: boolean }[] = []
-  private toggleById = new Map<string, { id: string; group: string | null; defaultOn: boolean }>()
-  private toggleTarget: Record<string, number> = {}
-  private toggleShown: Record<string, number> = {}
+  /** toggle slots declared by the loaded model (toggles.ts), orthogonal to expressions */
+  private toggleStore = new ToggleStore()
   /** brow transparency & 3-point curve shaping (model.brow_style or setBrowStyle()) */
   private _browStyle: BrowStyle | null = null
-  /** eyelash end-of-blink damped spring state (only active when lidCurve fits & tuning.lashBounce > 0; 0 at rest) */
-  private lash = { l: 0, lv: 0, prevL: 1, shutL: false, r: 0, rv: 0, prevR: 1, shutR: false }
+  /** eyelash end-of-blink damped spring state (facial.ts; 0 at rest) */
+  private lashSpring = new LashSpring()
   private lidCurveActive = false
   /** mouth frame shown (0 the picture's own mouth, 1 half, 2 open, then round / wide / shut where the build has them, see vis): follows
    *  mouthOpen and vowel with hysteresis and a minimum hold, and switches at once. Any fade between two different
@@ -901,12 +875,9 @@ export class Puppet {
       C.W = [...o.W]; C.V = [...o.V]; C.acc = [...o.acc]; C.rho = o.rho; C.started = o.started; C.moving = o.moving; C.phase = o.phase
     }
     Object.assign(this, { lastHead: { ...b.lastHead }, drive: { ...b.drive }, body: { ...b.body }, bust: { ...b.bust }, fbm: { ...b.fbm }, sway: { ...b.sway },
-      crouch: b.crouch, dip: b.dip, expr: { ...b.expr }, smileShown: b.smileShown, lash: b.lash ? { ...b.lash } : { l: 0, lv: 0, prevL: 1, shutL: false, r: 0, rv: 0, prevR: 1, shutR: false } })
-    if (this.toggleDefs?.length && b.toggleTarget) {
-      for (const def of this.toggleDefs) {
-        if (def.id in b.toggleTarget) { this.toggleTarget[def.id] = b.toggleTarget[def.id]; this.toggleShown[def.id] = b.toggleShown?.[def.id] ?? b.toggleTarget[def.id] }
-      }
-    }
+      crouch: b.crouch, dip: b.dip, expr: { ...b.expr }, smileShown: b.smileShown })
+    if (b.lashSpring) this.lashSpring.carry(b.lashSpring)
+    if (b.toggleStore) this.toggleStore.carry(b.toggleStore)
     if (this.soft && b.soft) this.soft.carry(b.soft, this.time, partsGains(this.tuning ?? {}).cheek)
     // the touch reaction goes on only onto a model with cheeks (another shows none: what it showed goes at once)
     const cheeks = this.soft?.hasCheeks ?? !!this.soft?.shifts.some((R) => R.kind === 'cheek')
@@ -996,7 +967,8 @@ export class Puppet {
     this.rig = { ...defaultRig(), ...(model.rig || {}), hair: { ...defaultRig().hair, ...(model.rig?.hair || {}) },
       body: { ...defaultRig().body, ...(model.rig?.body || {}), bust: 0 } }
     this.expr = {}
-    this.initToggles(model.layers)
+    ;(this.toggleStore ??= new ToggleStore()).init(model.layers, model.toggles)
+    this.lashSpring ??= new LashSpring()
     this.resetMouth(); this.talkLeft = 0
     this.fb = model.anchors.body ? fullBody(model.anchors, model.canvas) : null
     this.cutBottom = !this.fb && model.anchors.bottom_y >= model.canvas[1] - 4
@@ -1460,55 +1432,16 @@ export class Puppet {
     return w
   }
 
-  /** collect unique toggle slots declared on layers, enforcing at most one default-on per toggle_group */
-  private initToggles(layers: LayerDef[]) {
-    const defs: { id: string; group: string | null; defaultOn: boolean }[] = []
-    const byId = new Map<string, { id: string; group: string | null; defaultOn: boolean }>()
-    const groupOn = new Set<string>()
-    const target: Record<string, number> = {}, shown: Record<string, number> = {}
-    for (const L of layers) {
-      const id = L.toggle
-      if (!id) continue
-      if (byId.has(id)) continue
-      const group = L.toggle_group || null
-      let defaultOn = L.toggle_default !== false
-      if (defaultOn && group) {
-        if (groupOn.has(group)) defaultOn = false
-        else groupOn.add(group)
-      }
-      const def = { id, group, defaultOn }
-      defs.push(def); byId.set(id, def)
-      const v = defaultOn ? 1 : 0
-      target[id] = v; shown[id] = v
-    }
-    this.toggleDefs = defs; this.toggleById = byId; this.toggleTarget = target; this.toggleShown = shown
-  }
-
   /** snapshot of all toggle slots declared by the loaded model */
-  get toggles(): ToggleInfo[] {
-    return this.toggleDefs.map((d) => ({ id: d.id, group: d.group, on: (this.toggleTarget[d.id] ?? 0) > 0.5, defaultOn: d.defaultOn }))
-  }
-
+  get toggles(): ToggleInfo[] { return this.toggleStore.list() }
+  /** active on/off map of all toggle slots */
+  get toggleState(): Record<string, boolean> { return this.toggleStore.state() }
   /** current rendered alpha (0..1) of a toggle slot */
-  toggleAlpha(id: string): number { return this.toggleShown[id] ?? 0 }
-
-  /** switch one toggle slot on or off (enforcing toggle_group exclusivity); returns false if the model has no such slot */
-  setToggle(id: string, on: boolean): boolean {
-    const def = this.toggleById.get(id)
-    if (!def) return false
-    const want = on ? 1 : 0
-    this.toggleTarget[id] = want
-    if (want && def.group) {
-      for (const other of this.toggleDefs) if (other.id !== id && other.group === def.group) this.toggleTarget[other.id] = 0
-    }
-    return true
-  }
-
-  /** apply a batch of toggle states at once (turns off first so group transitions stay deterministic) */
-  applyOutfit(map: Record<string, boolean>) {
-    for (const [id, on] of Object.entries(map)) if (!on) this.setToggle(id, false)
-    for (const [id, on] of Object.entries(map)) if (on) this.setToggle(id, true)
-  }
+  toggleAlpha(id: string): number { return this.toggleStore.alpha(id) }
+  /** switch one toggle slot on or off (enforcing group exclusivity); returns false if unknown */
+  setToggle(id: string, on: boolean): boolean { return this.toggleStore.set(id, on) }
+  /** apply a batch of toggle states deterministically (off first, then on respecting group exclusivity) */
+  setToggles(patch: Record<string, boolean>, immediate = false): void { this.toggleStore.setMany(patch, immediate) }
 
   /** current brow style (transparency over bangs & 3-point curve), or null when default */
   get browStyle(): BrowStyle | null {
@@ -1519,84 +1452,8 @@ export class Puppet {
   /** whether the loaded model has anchors.brow_lines (required for 3-point curved brow shaping) */
   get hasBrowLines(): boolean { return !!this.model?.anchors?.brow_lines?.some(Boolean) }
 
-  /** detect rapid blink-open completion once per frame to kick the eyelash end-of-blink damped spring */
-  private triggerLash(dt: number) {
-    const g = this.tuning.lashBounce
-    const gain = typeof g === 'number' && Number.isFinite(g) && g >= 0 ? Math.min(1.5, g) : 1
-    if (!this.lidCurveActive || gain <= 0 || !(dt > 0)) {
-      this.lash.l = 0; this.lash.lv = 0; this.lash.r = 0; this.lash.rv = 0
-      this.lash.prevL = this.params.eyeLOpen; this.lash.prevR = this.params.eyeROpen
-      if (!this.lidCurveActive || gain <= 0) { this.lash.shutL = false; this.lash.shutR = false }
-      return
-    }
-    const P = this.params, L = this.lash, inv = 1 / Math.max(dt, 1e-4)
-    const kick = (open: number, prev: number, shut: boolean): [number, boolean] => {
-      let s = shut
-      if (open < 0.35) s = true
-      const dOpen = (open - prev) * inv
-      if (s && open >= 0.85 && prev < 0.85 && dOpen > 1.2) {
-        return [Math.min(1, Math.max(0.45, dOpen / 8.5)) * 3.4 * gain * this.physicsScale, false]
-      }
-      if (open >= 0.95) s = false
-      return [0, s]
-    }
-    const [kl, sl] = kick(P.eyeLOpen, L.prevL, L.shutL)
-    const [kr, sr] = kick(P.eyeROpen, L.prevR, L.shutR)
-    L.lv += kl; L.shutL = sl; L.prevL = P.eyeLOpen
-    L.rv += kr; L.shutR = sr; L.prevR = P.eyeROpen
-  }
-
-  private stepLash(dt: number) {
-    const L = this.lash
-    if (L.l === 0 && L.lv === 0 && L.r === 0 && L.rv === 0) return
-    const w = 2 * Math.PI * 8.5, w2 = w * w, c = 2 * 0.42 * w
-    const step = (x: number, v: number): [number, number] => {
-      if (x === 0 && v === 0) return [0, 0]
-      const nv = v + (-w2 * x - c * v) * dt
-      const nx = Math.max(-0.04, Math.min(0.07, x + nv * dt))
-      if (Math.abs(nx) < 1e-4 && Math.abs(nv) < 1e-3) return [0, 0]
-      return [nx, nv]
-    }
-    ;[L.l, L.lv] = step(L.l, L.lv)
-    ;[L.r, L.rv] = step(L.r, L.rv)
-  }
-
-  private stepToggles(dt: number) {
-    if (!(dt > 0) || !this.toggleDefs.length) return
-    const step = dt / TOGGLE_FADE
-    for (const d of this.toggleDefs) {
-      const target = this.toggleTarget[d.id] ?? 0, cur = this.toggleShown[d.id] ?? 0
-      if (cur === target) continue
-      this.toggleShown[d.id] = Math.abs(target - cur) <= step ? target : cur + Math.sign(target - cur) * step
-    }
-  }
-
-  /** a layer's opacity from its toggle / show / hide weights (1 without them).
-   *  Layers with `toggle` multiply the toggle's smooth alpha by any non-`tg:` show weights, `toggle_show`, and `hide`
-   *  (so `show: { "tg:<id>": 1 }` stays hidden on pre-0.7 players while new players combine toggle x expression) */
-  private moodAlpha(d: LayerDef) {
-    const sum = (m?: Record<string, number>, skipTg = false) => {
-      let a = 0, n = 0
-      for (const [k, v] of Object.entries(m || {})) {
-        if (skipTg && k.startsWith('tg:')) continue
-        n++; a += v * this.exprValue(k)
-      }
-      return n === 0 && skipTg ? 1 : Math.min(1, Math.max(0, a))
-    }
-    const hideSum = (m?: Record<string, number>) => {
-      let a = 0
-      for (const [k, v] of Object.entries(m || {})) a += v * this.exprValue(k)
-      return Math.min(1, Math.max(0, a))
-    }
-    if (d.toggle) {
-      const ta = this.toggleAlpha(d.toggle)
-      const es = d.show ? sum(d.show, true) : 1
-      const ts = d.toggle_show ? sum(d.toggle_show, false) : 1
-      const hs = d.hide ? 1 - hideSum(d.hide) : 1
-      return ta * es * ts * hs
-    }
-    return (d.show ? sum(d.show, false) : 1) * (d.toggle_show ? sum(d.toggle_show, false) : 1) * (d.hide ? 1 - hideSum(d.hide) : 1)
-  }
+  /** a layer's opacity from its toggle / show / hide weights (1 without them) */
+  private moodAlpha(d: LayerDef) { return this.toggleStore.layerAlpha(d, (id) => this.exprOf(id)) }
 
   /** whether render() will draw the layer this frame (deform() skips the rest) */
   private shown(L: GLLayer) {
@@ -2040,9 +1897,9 @@ export class Puppet {
     this.time += dt
     const P = this.params
     this.smileShown += (P.smile - this.smileShown) * Math.min(1, dt * 7)
-    this.stepToggles(dt)
+    this.toggleStore.step(dt)
     this.stepMouth(dt)
-    this.triggerLash(dt)
+    this.lashSpring.trigger(dt, P.eyeLOpen, P.eyeROpen, this.lidCurveActive, this.tuning.lashBounce, this.physicsScale)
     // inputs never leave their range (webcam yaw can overshoot); the rig maps the range to a modest turn
     for (const k of ['angleX', 'angleY', 'angleZ'] as const) P[k] = Math.max(PARAM_RANGES[k][0], Math.min(PARAM_RANGES[k][1], P[k]))
     const steps = Math.max(1, Math.ceil(dt / (1 / 120))) // sub-step physics for stability
@@ -2054,7 +1911,7 @@ export class Puppet {
     for (let i = 0; i < steps; i++) {
       const subDt = dt / steps, t = this.time - dt + (i + 1) * subDt
       this.stepBody(subDt); this.stepPhysics(subDt); this.stepChains(subDt)
-      if (dt > 0) this.stepLash(subDt)
+      if (dt > 0) this.lashSpring.step(subDt)
       if (soft?.turns.length) this.stepSoft(subDt, t, gains!.ear)
       if (this.fb) this.stepFb(subDt)
       if (soft?.shifts.length) this.stepShift(subDt, t, gains!.cheek, gains!.mass)
@@ -2187,7 +2044,7 @@ export class Puppet {
       if (iris) L.soft = Math.min(1, Math.hypot(ix, iy) + (lidIris ? (1 - squash) * d.h / 2 : 0))
       else if (shine && sib) L.soft = sib.soft
       // eyelash end-of-blink damped overshoot on upper lid (y < py) of lidCurve eye_* layers; strictly 0 at rest
-      const lashOff = !this.kfOff && role.startsWith('eye_') && L.pivY ? (eyeSide === 'L' ? this.lash.l : eyeSide === 'R' ? this.lash.r : 0) : 0
+      const lashOff = !this.kfOff && role.startsWith('eye_') && L.pivY ? (eyeSide === 'L' ? this.lashSpring.l : eyeSide === 'R' ? this.lashSpring.r : 0) : 0
       // highlights breathe a little and now and then sparkle (a quick swell), each eye on its own phase (chained models)
       const tw = this.chained && shine ? twinkle(this.time + (eyeSide === 'R' ? 1.3 : 0)) : 1
       const tcx = d.x + d.w / 2, tcy = d.y + d.h / 2
@@ -2208,11 +2065,7 @@ export class Puppet {
         }
         if (L.browSide[i] >= 0) {  // at most the cap where the brow lies under opaque bangs
           let v = browLift[L.browSide[i]]
-          if (hasBrowCurve) {
-            const u = L.browU[i]
-            const c = browCurve![0] * (1 - u) * (1 - 2 * u) + browCurve![1] * 4 * u * (1 - u) + browCurve![2] * u * (2 * u - 1)
-            v += c > 0 ? Math.min(1, c) * liftUp : Math.max(-1, c) * liftDown
-          }
+          if (hasBrowCurve) v += browCurveDelta(L.browU[i], browCurve!, liftUp, liftDown)
           y -= Math.sign(v) * Math.min(Math.abs(v), L.browCap[i]) * L.wBrow[i]
         }
         if (jawDrop > 0 && L.wJaw[i] > 0) y += jawDrop * L.wJaw[i]
@@ -2802,7 +2655,7 @@ export class Puppet {
     this.crouch = 0; this.dip = 0; this.pv.roll = NaN
     this.soft?.reset()
     this.reactFaces = []; this.pressN = 0
-    this.lash = { l: 0, lv: 0, prevL: this.params?.eyeLOpen ?? 1, shutL: false, r: 0, rv: 0, prevR: this.params?.eyeROpen ?? 1, shutR: false }
+    this.lashSpring?.reset(this.params?.eyeLOpen ?? 1, this.params?.eyeROpen ?? 1)
   }
 
   snapshot(): string { return this.canvas.toDataURL('image/png') }

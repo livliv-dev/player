@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { FEATURES, readModel } from '../src/runtime/format'
 import { defaultParams } from '../src/runtime/params'
 import { Puppet, TOGGLE_FADE, type LayerDef, type ModelDef } from '../src/runtime/puppet'
+import { TOGGLE_SENTINEL, ToggleStore } from '../src/runtime/toggles'
 
 function v4WithToggles(requires?: string[]) {
   return {
@@ -23,215 +24,184 @@ function v4WithToggles(requires?: string[]) {
       { id: 'smile', label: { en: 'Smile', zh: '笑' } },
       { id: 'shy', label: { en: 'Shy', zh: '害羞' } },
     ],
+    toggles: [
+      { id: 'glasses_orig', group: 'eyewear', default: true, label: { en: 'Classic Glasses', zh: '经典眼镜' }, hotkey: '1' },
+      { id: 'glasses_sun', group: 'eyewear', default: true, label: { en: 'Sunglasses', zh: '墨镜' } }, // second default-on -> coerced off
+      { id: 'halo', default: false, label: { en: 'Halo', zh: '光环' } },
+      { id: 'star_fx', default: true },
+      { id: 'badge', default: true },
+    ],
     layers: [
       { id: 'face', texture: 'textures/face.png', x: 300, y: 200, w: 400, h: 400, group: 'head', depth: 0 },
+      { id: 'base_shine', texture: 'textures/base_shine.png', x: 400, y: 365, w: 30, h: 30, group: 'head', depth: 0.05, toggle: '!halo' },
       {
         id: 'c_glasses_orig', texture: 'textures/glasses_orig.png', x: 360, y: 340, w: 280, h: 100, group: 'head', depth: 0.12,
-        toggle: 'glasses_orig', toggle_group: 'eyewear', toggle_default: true,
-        show: { 'tg:glasses_orig': 1 },
+        toggle: 'glasses_orig',
+        show: { [TOGGLE_SENTINEL]: 1 },
       },
       {
         id: 'c_glasses_sun', texture: 'textures/glasses_sun.png', x: 360, y: 340, w: 280, h: 100, group: 'head', depth: 0.12,
-        toggle: 'glasses_sun', toggle_group: 'eyewear', toggle_default: true, // second default-on in same group -> coerced off
-        show: { 'tg:glasses_sun': 1 },
+        toggle: 'glasses_sun',
+        show: { [TOGGLE_SENTINEL]: 1 },
       },
       {
         id: 'c_halo', texture: 'textures/halo.png', x: 380, y: 120, w: 240, h: 80, group: 'hair_front', depth: 0.2,
-        toggle: 'halo', toggle_default: false,
-        show: { 'tg:halo': 1 },
+        toggle: 'halo',
+        show: { [TOGGLE_SENTINEL]: 1 },
       },
       {
         id: 'c_star_smile', texture: 'textures/star.png', x: 380, y: 340, w: 240, h: 80, group: 'head', depth: 0.15,
-        toggle: 'star_fx', toggle_default: true,
-        show: { 'tg:star_fx': 1 },
+        toggle: 'star_fx',
+        show: { [TOGGLE_SENTINEL]: 1 },
         toggle_show: { smile: 1 },
       },
       {
         id: 'c_blush_hide', texture: 'textures/badge.png', x: 400, y: 650, w: 80, h: 80, group: 'body', depth: 0.05,
-        toggle: 'badge', toggle_default: true,
-        show: { 'tg:badge': 1 },
+        toggle: 'badge',
+        show: { [TOGGLE_SENTINEL]: 1 },
         hide: { shy: 1 },
       },
     ],
   }
 }
 
-function makePuppet(m: ModelDef) {
-  const p = Object.create(Puppet.prototype) as Puppet & {
-    initToggles(layers: LayerDef[]): void
-    stepToggles(dt: number): void
-    moodAlpha(d: LayerDef): number
-    shown(L: { def: LayerDef }): boolean
-    exprValue(k: string): number
-    carryMotion(b: Puppet): void
-  }
-  p.model = m
-  p.params = defaultParams()
-  p.expr = {}
-  p.smileShown = 0
-  p.hidden = new Set()
-  p.bodyHidden = false
-  p.headHidden = false
-  ;(p as unknown as { reactFaces: unknown[] }).reactFaces = []
-  p.initToggles(m.layers)
-  return p
-}
-
-test('format validates toggle fields and advertises toggles feature', () => {
+test('format validates format 4.4 toggles[], negated layer.toggle, and advertises toggles feature', () => {
   assert.ok(FEATURES.includes('toggles'))
   const mSoft = readModel(v4WithToggles())
-  assert.equal(mSoft.layers[1].toggle, 'glasses_orig')
-  assert.equal(mSoft.layers[1].toggle_group, 'eyewear')
-  assert.equal(mSoft.layers[1].toggle_default, true)
+  assert.equal(mSoft.toggles?.length, 5)
+  assert.equal(mSoft.layers[1].toggle, '!halo')
+  assert.equal(mSoft.layers[2].toggle, 'glasses_orig')
   const mStrict = readModel(v4WithToggles(['toggles']))
-  assert.equal(mStrict.layers.length, 6)
+  assert.equal(mStrict.layers.length, 7)
 
-  // Invalid toggle fields are rejected
   const bad1 = v4WithToggles()
-  ;(bad1.layers[1] as Record<string, unknown>).toggle = 123
+  ;(bad1.layers[2] as Record<string, unknown>).toggle = 123
   assert.throws(() => readModel(bad1), /toggle is not text/)
 
   const bad2 = v4WithToggles()
-  ;(bad2.layers[1] as Record<string, unknown>).toggle_default = 'yes'
-  assert.throws(() => readModel(bad2), /toggle_default is not a boolean/)
+  ;(bad2.layers[2] as Record<string, unknown>).toggle = '!'
+  assert.throws(() => readModel(bad2), /toggle is not a valid id/)
 
   const bad3 = v4WithToggles()
-  ;(bad3.layers[1] as Record<string, unknown>).toggle_show = { smile: 'bad' }
-  assert.throws(() => readModel(bad3), /toggle_show\.smile/)
+  ;(bad3.toggles[0] as Record<string, unknown>).default = 'yes'
+  assert.throws(() => readModel(bad3), /default is not a boolean/)
 })
 
-test('toggle init, 180ms smooth fade, toggle_group exclusivity, applyOutfit, and expression orthogonality', () => {
+test('ToggleStore handles init, 180ms fade, group exclusivity, negated toggles, carry() exclusivity, and legacy tg: keys', () => {
   const m = readModel(v4WithToggles())
-  const p = makePuppet(m)
+  const store = new ToggleStore()
+  store.init(m.layers, m.toggles, 'zh')
 
-  // Initial state: first default-on in group wins; second coerced off; no initial fade-in flash
-  const byId = Object.fromEntries(p.toggles.map((t) => [t.id, t]))
+  // First default-on in group wins; second coerced off; localized label & hotkey preserved
+  const byId = Object.fromEntries(store.list().map((t) => [t.id, t]))
   assert.equal(byId.glasses_orig.on, true)
+  assert.equal(byId.glasses_orig.label, '经典眼镜')
+  assert.equal(byId.glasses_orig.hotkey, '1')
   assert.equal(byId.glasses_sun.on, false, 'second default-on in eyewear group is coerced off')
   assert.equal(byId.halo.on, false)
-  assert.equal(p.toggleAlpha('glasses_orig'), 1)
-  assert.equal(p.toggleAlpha('glasses_sun'), 0)
-  assert.equal(p.toggleAlpha('halo'), 0)
-  assert.equal(p.exprValue('tg:glasses_orig'), 1)
-  assert.equal(p.exprValue('tg:halo'), 0)
+  assert.equal(store.alpha('glasses_orig'), 1)
+  assert.equal(store.alpha('glasses_sun'), 0)
 
-  // Pure toggle stays on regardless of expressions (orthogonal)
-  p.expr.shy = 1
-  p.smileShown = 1
-  assert.equal(p.moodAlpha(m.layers[1]), 1, 'glasses_orig unaffected by active expressions')
+  // Negated toggle "!halo": visible when halo is off, fades out when halo turns on
+  const exprs: Record<string, number> = { smile: 1, shy: 1 }
+  const exprOf = (k: string) => exprs[k] ?? 0
+  assert.equal(store.layerAlpha(m.layers[1], exprOf), 1, 'base_shine (!halo) shown while halo=off')
+  assert.equal(store.layerAlpha(m.layers[2], exprOf), 1, 'glasses_orig ignores x_toggle sentinel and stays orthogonal to expressions')
 
-  // Switching eyewear group turns off glasses_orig and fades in glasses_sun over 180ms without flicker
-  assert.equal(p.setToggle('glasses_sun', true), true)
-  assert.equal(p.setToggle('nonexistent', true), false)
-  const t2 = Object.fromEntries(p.toggles.map((t) => [t.id, t]))
-  assert.equal(t2.glasses_orig.on, false)
-  assert.equal(t2.glasses_sun.on, true)
+  // Switch eyewear group -> smooth 180ms fade
+  assert.equal(store.set('glasses_sun', true), true)
+  assert.equal(store.set('nonexistent', true), false)
+  store.step(TOGGLE_FADE / 2)
+  assert.ok(Math.abs(store.alpha('glasses_orig') - 0.5) < 1e-6)
+  assert.ok(Math.abs(store.alpha('glasses_sun') - 0.5) < 1e-6)
+  store.step(TOGGLE_FADE / 2)
+  assert.equal(store.alpha('glasses_orig'), 0)
+  assert.equal(store.alpha('glasses_sun'), 1)
 
-  // Mid-fade at 90ms (half of TOGGLE_FADE = 0.18s)
-  p.stepToggles(TOGGLE_FADE / 2)
-  assert.ok(Math.abs(p.toggleAlpha('glasses_orig') - 0.5) < 1e-6)
-  assert.ok(Math.abs(p.toggleAlpha('glasses_sun') - 0.5) < 1e-6)
+  // Negated toggle flips smoothly when halo turns on
+  store.set('halo', true)
+  store.step(TOGGLE_FADE)
+  assert.equal(store.layerAlpha(m.layers[1], exprOf), 0, 'base_shine (!halo) hidden when halo=on')
+  assert.equal(store.layerAlpha(m.layers[4], exprOf), 1, 'halo visible when halo=on')
 
-  // Complete fade at +90ms: exact snap to 0 and 1
-  p.stepToggles(TOGGLE_FADE / 2)
-  assert.equal(p.toggleAlpha('glasses_orig'), 0)
-  assert.equal(p.toggleAlpha('glasses_sun'), 1)
-  assert.equal(p.shown({ def: m.layers[1] }), false)
-  assert.equal(p.shown({ def: m.layers[2] }), true)
+  // Expression-linked toggle_show x toggle
+  exprs.smile = 0
+  assert.equal(store.layerAlpha(m.layers[5], exprOf), 0)
+  exprs.smile = 0.6
+  assert.ok(Math.abs(store.layerAlpha(m.layers[5], exprOf) - 0.6) < 1e-6)
+  store.set('star_fx', false, true)
+  assert.equal(store.layerAlpha(m.layers[5], exprOf), 0)
 
-  // Expression-linked toggle: toggle x expression
-  p.smileShown = 0
-  assert.equal(p.moodAlpha(m.layers[4]), 0, 'star_fx hidden while smile is 0')
-  p.smileShown = 0.6
-  assert.ok(Math.abs(p.moodAlpha(m.layers[4]) - 0.6) < 1e-6)
-  p.setToggle('star_fx', false)
-  p.stepToggles(TOGGLE_FADE)
-  assert.equal(p.moodAlpha(m.layers[4]), 0, 'star_fx hidden when toggle off even while smiling')
+  // Hide expression x toggle
+  exprs.shy = 1
+  assert.equal(store.layerAlpha(m.layers[6], exprOf), 0)
+  exprs.shy = 0
+  assert.equal(store.layerAlpha(m.layers[6], exprOf), 1)
 
-  // Toggle + hide expression
-  p.expr.shy = 1
-  assert.equal(p.moodAlpha(m.layers[5]), 0, 'badge hidden while shy=1')
-  p.expr.shy = 0
-  assert.equal(p.moodAlpha(m.layers[5]), 1, 'badge shown when shy=0 and toggle=on')
+  // setMany switches atomically (off first, then on)
+  store.setMany({ glasses_orig: true, halo: false, badge: false }, true)
+  assert.deepEqual(store.state(), { glasses_orig: true, glasses_sun: false, halo: false, star_fx: false, badge: false })
 
-  // applyOutfit sets multiple slots atomically
-  p.applyOutfit({ glasses_orig: true, halo: true, badge: false })
-  p.stepToggles(TOGGLE_FADE)
-  assert.equal(p.toggleAlpha('glasses_orig'), 1)
-  assert.equal(p.toggleAlpha('glasses_sun'), 0)
-  assert.equal(p.toggleAlpha('halo'), 1)
-  assert.equal(p.toggleAlpha('badge'), 0)
+  // carry() enforces toggle_group exclusivity even when the new model adds a default-on sibling in the same group!
+  const nextModel = readModel({
+    ...v4WithToggles(),
+    toggles: [
+      { id: 'glasses_new', group: 'eyewear', default: true },
+      { id: 'glasses_orig', group: 'eyewear', default: false },
+      { id: 'halo', default: false },
+    ],
+  })
+  const nextStore = new ToggleStore()
+  nextStore.init(nextModel.layers, nextModel.toggles)
+  assert.equal(nextStore.state().glasses_new, true, 'fresh model starts with glasses_new on')
+  nextStore.carry(store)
+  assert.equal(nextStore.state().glasses_orig, true, 'carried glasses_orig stays on')
+  assert.equal(nextStore.state().glasses_new, false, 'newly added default-on sibling coerced off by carry()')
 
-  // carryMotion preserves toggle states on reload without flash
-  const pNext = makePuppet(m)
-  assert.equal(pNext.toggleAlpha('halo'), 0, 'fresh model starts with halo off')
-  ;(pNext as unknown as { chains: Record<string, unknown[]>; chainRuns: unknown[]; soft: null; pv: { roll: number } }).chains = {}
-  ;(pNext as unknown as { chainRuns: unknown[] }).chainRuns = []
-  ;(pNext as unknown as { soft: null }).soft = null
-  ;(pNext as unknown as { pv: { roll: number } }).pv = { roll: 0 }
-  ;(p as unknown as { chains: Record<string, unknown[]>; chainRuns: unknown[]; soft: null; lastHead: object; drive: object; body: object; bust: object; fbm: object; sway: object }).chains = {}
-  ;(p as unknown as { chainRuns: unknown[] }).chainRuns = []
-  ;(p as unknown as { soft: null }).soft = null
-  ;(p as unknown as { lastHead: object; drive: object; body: object; bust: object; fbm: object; sway: object }).lastHead = {}
-  ;(p as unknown as { drive: object }).drive = {}
-  ;(p as unknown as { body: object }).body = {}
-  ;(p as unknown as { bust: object }).bust = {}
-  ;(p as unknown as { fbm: object }).fbm = {}
-  ;(p as unknown as { sway: object }).sway = {}
-  pNext.carryMotion(p)
-  assert.equal(pNext.toggleAlpha('halo'), 1, 'carryMotion keeps halo on across reload')
-  assert.equal(pNext.toggleAlpha('badge'), 0, 'carryMotion keeps badge off across reload')
+  // Legacy inline layer toggle_group + tg: compatibility still works cleanly
+  const legacyStore = new ToggleStore()
+  legacyStore.init([
+    { toggle: 'a', toggle_group: 'g', toggle_default: true, show: { 'tg:a': 1 } },
+    { hide: { 'tg:a': 1 } },
+  ])
+  assert.equal(legacyStore.layerAlpha({ toggle: 'a', show: { 'tg:a': 1 } }, () => 0), 1)
+  assert.equal(legacyStore.layerAlpha({ hide: { 'tg:a': 1 } }, () => 0), 0)
 })
 
-test('real v0.6.2 player soft-degrades toggle models cleanly with 0 errors and hides all toggleable accessories', async (t) => {
-  // Import the exact untouched v0.6.2 runtime from the local v0.6.2 worktree when available
-  const oldRoot = '/Volumes/Extend/LivLiv/worktrees/player/062/src/runtime'
-  if (!existsSync(`${oldRoot}/format.ts`)) { t.skip('local v0.6.2 worktree not present'); return }
-  const oldFmt = await import(`${oldRoot}/format.ts`)
-  const oldPup = await import(`${oldRoot}/puppet.ts`)
-
-  // 1. Default soft-degraded v4 export (no `requires`): loads with 0 errors
+test('pre-0.7 soft-degradation: x_toggle sentinel hides all optional toggle layers while core layers stay visible', async () => {
   const raw = v4WithToggles()
-  const parsed = oldFmt.readModel(raw)
-  assert.equal(parsed.layers.length, 6)
+  const parsed = readModel(raw)
 
-  const oldP = Object.create(oldPup.Puppet.prototype) as {
-    model: ModelDef
-    params: ReturnType<typeof defaultParams>
-    expr: Record<string, number>
-    smileShown: number
-    hidden: Set<string>
-    bodyHidden: boolean
-    headHidden: boolean
-    exprValue(k: string): number
-    moodAlpha(d: LayerDef): number
-    shown(L: { def: LayerDef }): boolean
+  // Pure pre-0.7 moodAlpha semantics (unknown show key x_toggle evaluates to 0)
+  const pre07MoodAlpha = (L: LayerDef, exprs: Record<string, number>) => {
+    const sum = (m?: Record<string, number>) => Object.entries(m || {}).reduce((a, [k, v]) => a + v * (exprs[k] ?? 0), 0)
+    return (L.show ? Math.min(1, sum(L.show)) : 1) * (L.hide ? 1 - Math.min(1, sum(L.hide)) : 1)
   }
-  oldP.model = parsed
-  oldP.params = defaultParams()
-  oldP.expr = { shy: 0 }
-  oldP.smileShown = 1 // even with smile fully active!
-  oldP.hidden = new Set()
-  oldP.bodyHidden = false
-  oldP.headHidden = false
-
-  // Verify old v0.6.2 exprValue returns 0 for unknown tg: keys
-  assert.equal(oldP.exprValue('tg:glasses_orig'), 0)
-  assert.equal(oldP.exprValue('tg:halo'), 0)
-
-  // Core layer stays shown
-  assert.equal(oldP.shown({ def: parsed.layers[0] }), true, 'face stays visible in v0.6.2')
-
-  // ALL toggleable layers (default-on, default-off, smile-linked, hide-linked) stay hidden in v0.6.2
-  for (let i = 1; i < parsed.layers.length; i++) {
-    const L = parsed.layers[i]
-    assert.equal(oldP.moodAlpha(L), 0, `v0.6.2 moodAlpha for ${L.id} must be 0`)
-    assert.equal(oldP.shown({ def: L }), false, `v0.6.2 must hide toggleable layer ${L.id}`)
+  const activeExprs = { smile: 1, shy: 0 }
+  assert.equal(pre07MoodAlpha(parsed.layers[0], activeExprs), 1, 'face stays visible on pre-0.7')
+  assert.equal(pre07MoodAlpha(parsed.layers[1], activeExprs), 1, 'base_shine (!halo) stays visible on pre-0.7')
+  for (let i = 2; i < parsed.layers.length; i++) {
+    assert.equal(pre07MoodAlpha(parsed.layers[i], activeExprs), 0, `optional toggle layer ${parsed.layers[i].id} hidden on pre-0.7`)
   }
 
-  // 2. Opt-in strict v4 export (`requires: ['toggles']`): v0.6.2 rejects with missing-feature
-  assert.throws(
-    () => oldFmt.readModel(v4WithToggles(['toggles'])),
-    (e: { code?: string }) => e.code === 'missing-feature',
-  )
+  // Optional real v0.6.2 runtime cross-check when LIVLIV_062_RUNTIME env var is provided locally
+  const oldRoot = process.env.LIVLIV_062_RUNTIME
+  if (oldRoot && existsSync(`${oldRoot}/format.ts`)) {
+    const oldFmt = await import(`${oldRoot}/format.ts`)
+    const oldPup = await import(`${oldRoot}/puppet.ts`)
+    const oldParsed = oldFmt.readModel(raw)
+    assert.equal(oldParsed.layers.length, 7)
+    const oldP = Object.create(oldPup.Puppet.prototype) as Puppet & Record<string, any>
+    oldP.model = oldParsed; oldP.params = defaultParams(); oldP.expr = { shy: 0 }; oldP.smileShown = 1
+    oldP.hidden = new Set(); oldP.bodyHidden = false; oldP.headHidden = false
+    assert.equal(oldP.shown({ def: oldParsed.layers[0] }), true)
+    assert.equal(oldP.shown({ def: oldParsed.layers[1] }), true)
+    for (let i = 2; i < oldParsed.layers.length; i++) {
+      assert.equal(oldP.shown({ def: oldParsed.layers[i] }), false)
+    }
+    assert.throws(
+      () => oldFmt.readModel(v4WithToggles(['toggles'])),
+      (e: { code?: string }) => e.code === 'missing-feature',
+    )
+  }
 })

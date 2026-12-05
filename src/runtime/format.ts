@@ -4,6 +4,7 @@
 // is drawn (a v3 model and its v4 export draw the same pixels).
 import { BODY_NEEDS, BODY_POINTS } from './fullbody'
 import type { ChainDef, LayerDef, ModelDef, Tuning } from './puppet'
+import type { ToggleDef } from './toggles'
 
 /** model.json's `format` and the newest `version` of it this player reads. A v4 file names, in `requires`, the
  *  features a player must have to draw it right (FEATURES: full_body since 4.1, a full-body character); fields it does
@@ -209,7 +210,10 @@ function check(m: ModelDef) {
     const what = `layer ${L.id.slice(0, 60)}`
     if (!GROUPS.includes(L.group)) bad(`${what}'s group is not one a player knows`)
     for (const n of ['role', 'clip', 'param', 'toggle', 'toggle_group'] as const) if (L[n] != null && typeof L[n] !== 'string') bad(`${what}'s ${n} is not text`)
-    if (L.toggle != null && (!L.toggle.length || L.toggle.length > 64)) bad(`${what}'s toggle is not a valid id`)
+    if (L.toggle != null) {
+      const tid = L.toggle.startsWith('!') ? L.toggle.slice(1) : L.toggle
+      if (!tid.length || tid.length > 64) bad(`${what}'s toggle is not a valid id`)
+    }
     if (L.toggle_group != null && (!L.toggle_group.length || L.toggle_group.length > 64)) bad(`${what}'s toggle_group is not a valid id`)
     if (L.toggle_default != null && typeof L.toggle_default !== 'boolean') bad(`${what}'s toggle_default is not a boolean`)
     if (L.visemes != null && !(Array.isArray(L.visemes) && L.visemes.every((v) => typeof v === 'string'))) bad(`${what}'s visemes are not text`)
@@ -230,6 +234,11 @@ function check(m: ModelDef) {
   if (skinned > LIMITS.skinned) bad(`its chains would bend ${skinned} vertices, more than ${LIMITS.skinned}`, 'too-large')
   if (read > LIMITS.texels) bad(`its brows layers cover ${read} pixels, more than ${LIMITS.texels}`, 'too-large')
   for (const e of list(m.expressions, LIMITS.expressions, 'expressions') as ({ id?: unknown } | null)[]) if (!e || typeof e.id !== 'string') bad('an expression has no id')
+  for (const tg of list(m.toggles, LIMITS.expressions, 'toggles') as (ToggleDef | null)[]) {
+    if (!tg || typeof tg !== 'object' || typeof tg.id !== 'string' || !tg.id.length || tg.id.length > 64) { bad('a toggle has no valid id'); continue }
+    if (tg.group != null && (typeof tg.group !== 'string' || !tg.group.length || tg.group.length > 64)) bad(`toggle ${tg.id.slice(0, 60)}'s group is not valid`)
+    if (tg.default != null && typeof tg.default !== 'boolean') bad(`toggle ${tg.id.slice(0, 60)}'s default is not a boolean`)
+  }
   if (m.keyforms !== undefined && (typeof m.keyforms !== 'string' || !FILE.test(m.keyforms))) bad('keyforms is not a path inside the package')
   if (m.watermark != null && typeof m.watermark !== 'string') bad('its watermark is not text')
 }
@@ -240,7 +249,7 @@ interface V4 {
   canvas: [number, number]; profile?: { id: string; facing?: string; glasses?: boolean }
   rig?: ModelDef['rig']; tuning?: Partial<Tuning> & { hair_front?: number; hair_back?: number; hair_sway?: number; hair_rest?: number; parts_ear?: number; parts_cheek?: number; parts_mass?: number; lash_bounce?: number }
   brow_style?: ModelDef['brow_style']
-  anchors: ModelDef['anchors']; expressions?: { id: string; label: Labels; hotkey?: string }[]; layers: V4Layer[]
+  anchors: ModelDef['anchors']; expressions?: { id: string; label: Labels; hotkey?: string }[]; toggles?: ToggleDef[]; layers: V4Layer[]
 }
 
 function lower(m: V4, lang: string): ModelDef {
@@ -271,6 +280,7 @@ function lower(m: V4, lang: string): ModelDef {
   return {
     format: m.format, version: m.version, name: m.name, canvas: m.canvas, anchors: m.anchors, layers, rig: m.rig, tuning,
     ...(m.brow_style !== undefined ? { brow_style: m.brow_style } : {}),
+    ...(m.toggles?.length ? { toggles: m.toggles } : {}),
     // lidCurveFits reads the two things v4 keeps of the classifier's view where v3 kept all of it
     profile: p && { id: p.id, label: '', class: { input: { facing: p.facing, glasses: p.glasses } } },
     expressions: (m.expressions || []).map((e) => ({ id: e.id, label: pickLabel(e.label, lang, e.id), labels: e.label,

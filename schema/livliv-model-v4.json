@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://livliv.ai/schema/livliv-model-v4.json",
-  "$comment": "Format 4.3 (FORMAT.md). The $id is where it will be published. This schema covers model.json; the rules it cannot express (unique ids, references that resolve, files present, image sizes) are FORMAT.md §8.",
+  "$comment": "Format 4.4 (FORMAT.md). The $id is where it will be published. This schema covers model.json; the rules it cannot express (unique ids, references that resolve, files present, image sizes) are FORMAT.md §8.",
   "title": "LivLiv model package, format 4: model.json",
   "type": "object",
   "required": ["format", "version", "name", "meta", "canvas", "anchors", "layers"],
@@ -15,7 +15,7 @@
     "requires": {
       "type": "array", "uniqueItems": true, "default": [],
       "items": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,47}$" },
-      "description": "Features a reader must have to draw this model right. A reader lacking one refuses the model and names it, rather than drawing it wrong. Defined: full_body (4.1: anchors.body, FORMAT.md §5)."
+      "description": "Features a reader must have to draw this model right. A reader lacking one refuses the model and names it, rather than drawing it wrong. Defined: full_body (4.1: anchors.body, FORMAT.md §5), toggles (4.4: optional hard requirement for toggle slots)."
     },
     "files": { "$ref": "#/$defs/files" },
     "canvas": {
@@ -31,6 +31,11 @@
       "type": "array", "maxItems": 64, "default": [],
       "items": { "$ref": "#/$defs/expression" },
       "description": "The expressions, in the order a UI lists them."
+    },
+    "toggles": {
+      "type": "array", "maxItems": 64, "default": [],
+      "items": { "$ref": "#/$defs/toggle" },
+      "description": "4.4: optional toggle slots (accessories, split layers, eye shine), orthogonal to expressions."
     },
     "layers": {
       "type": "array", "minItems": 1, "maxItems": 512,
@@ -494,6 +499,19 @@
       "additionalProperties": false
     },
 
+    "toggle": {
+      "type": "object", "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+        "group": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "Mutual-exclusivity group: at most one toggle in the group is on at a time." },
+        "default": { "type": "boolean", "default": true, "description": "Initial on/off state on load." },
+        "label": { "$ref": "#/$defs/label" },
+        "hotkey": { "type": "string", "pattern": "^[1-9]$", "description": "Suggested hotkey; apps may assign their own." }
+      },
+      "patternProperties": { "^x-": {} },
+      "additionalProperties": false
+    },
+
     "layer": {
       "type": "object", "required": ["id", "texture", "x", "y", "w", "h", "group"],
       "properties": {
@@ -521,8 +539,12 @@
         "bones": { "type": "array", "items": { "$ref": "#/$defs/id" }, "description": "The rig.chains that bend this layer." },
         "rigid": { "$ref": "#/$defs/point", "description": "The point the whole layer hangs from, moving as the head does there." },
         "blush": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "A blush layer's opacity, weighted by expressions." },
-        "show": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "Shown only with these expressions (weights)." },
+        "show": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "Shown only with these expressions (weights). Writers may put { \"x_toggle\": 1 } on toggle layers so pre-0.7 players hide them cleanly." },
         "hide": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "Faded out by these expressions (weights)." },
+        "toggle": { "type": "string", "pattern": "^!?[A-Za-z0-9_-]{1,64}$", "description": "4.4: toggle slot id (prefix ! to show when the toggle is off)." },
+        "toggle_group": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "4.4 legacy inline fallback for toggles[].group." },
+        "toggle_default": { "type": "boolean", "description": "4.4 legacy inline fallback for toggles[].default." },
+        "toggle_show": { "type": "object", "propertyNames": { "$ref": "#/$defs/expressionId" }, "additionalProperties": { "type": "number" }, "description": "4.4: optional expression weights multiplied with toggle (kept out of show for pre-0.7 soft degradation)." },
         "fall": { "type": "number" },
         "fall_end": { "type": "number" }
       },

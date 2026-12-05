@@ -9,7 +9,9 @@ export {
   Puppet, IdleDriver, defaultParams, PARAM_RANGES, TOGGLE_FADE, smooth, eyeFade, BLINK_HOLD, blinkOpen, blinkOver, defaultRig, defaultTuning, keyformsFit, lidCurveFits,
   loadBlob, loadImage, packUrl, FRINGE_MAX, fringeScale, fringeTop,
 } from './runtime/puppet'
-export type { Params, Tuning, ModelDef, LayerDef, ToggleInfo, BrowStyle, KeyformFile, Rig, ChainDef, BrowLine, MeshView, LayerHit } from './runtime/puppet'
+export type { Params, Tuning, ModelDef, LayerDef, ToggleDef, ToggleInfo, BrowStyle, KeyformFile, Rig, ChainDef, BrowLine, MeshView, LayerHit } from './runtime/puppet'
+export { ToggleStore, TOGGLE_SENTINEL, parseToggleRef } from './runtime/toggles'
+export { LashSpring, browCurveDelta, sanitizeBrowStyle } from './runtime/facial'
 // the model file: reading it, its limits
 export {
   readModel, FORMAT, FORMAT_VERSION, LEGACY_FORMAT, LEGACY_VERSION, FEATURES, LIMITS, latticeCell, latticeOf, pickLabel, langOf, uiLang,

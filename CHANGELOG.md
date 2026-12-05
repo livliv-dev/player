@@ -8,6 +8,11 @@ presses and pulls, and soft masses that sway with the body. A page written for 0
 
 ### New
 
+- **Toggle slots & facial style** (format 4.4): optional top-level `toggles[]` + `layer.toggle` (`"<id>"` or `"!<id>"`,
+  soft-degrading cleanly on pre-0.7 players via `show: { "x_toggle": 1 }`), exposed on `Player` via `player.model.toggles`,
+  `player.toggles`, `player.setToggles(patch)`, and `PlaybackPose.toggles`; `getAnchor('eyes' | 'crown')` across LivLiv,
+  PNG and VRM bodies; `shine_` sibling-iris half-blink tracking, `tuning.lashBounce` (`lash_bounce`), and declarative
+  `brow_style` (`over_bangs_alpha` and 3-point `curve`).
 - **Soft parts** (`rig.parts`, format 4.3): regions of the picture that move on their own, added to a character after
   it is built and changing no image. Every layer in a region moves alike, so what a build paints behind it moves with
   it and nothing under it shows. Three kinds (see [API.md](API.md#soft-parts) and

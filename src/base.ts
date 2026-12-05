@@ -62,6 +62,8 @@ export interface PlaybackPose {
   move: { x: number; y: number; s: number }
   /** each expression's weight as shown, 0..1 */
   expr: Record<string, number>
+  /** active toggle slots as set (id -> on/off); omitted when the model declares no toggles */
+  toggles?: Record<string, boolean>
   /** the player's view (see View) */
   view: View
   /** Full-body characters only (never set for a half-body one, which ignores them). A full-body character keeps its
@@ -314,6 +316,12 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   /** the character stands on a ground line (a full-body character)
    *  @internal */
   protected get grounded(): boolean { return false }
+  /** active toggle states for PlaybackPose capture (undefined when the model has no toggles)
+   *  @internal */
+  protected get shownToggles(): Record<string, boolean> | undefined { return undefined }
+  /** restore toggle states during renderPose()
+   *  @internal */
+  protected applyToggles(_toggles: Record<string, boolean>): void {}
 
   /** this frame's move from the drivers' (frame.move), their talking bob (frame.talk) and an action's (actY): added up,
    *  as a half-body character moves. A full-body character's player turns them into a sway, a crouch and a dip
@@ -526,6 +534,8 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
   /** The final pose of the last frame, copied so a recording cannot change the player. */
   getPose(): PlaybackPose {
     const pose: PlaybackPose = { params: { ...this.frame.params }, move: { ...this.frame.move }, expr: { ...this.shownExpr }, view: { ...this.view } }
+    const tg = this.shownToggles
+    if (tg && Object.keys(tg).length) pose.toggles = { ...tg }
     if (this.grounded) Object.assign(pose, this.ground)
     return pose
   }
@@ -555,6 +565,7 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
     const expr = this.shownExpr
     for (const key of Object.keys(expr)) delete expr[key]
     for (const [key, w] of Object.entries(pose.expr ?? {})) expr[key] = clamp(finite(w, 0), 0, 1)
+    if (pose.toggles && typeof pose.toggles === 'object') this.applyToggles(pose.toggles)
     this.replaying = true; this.replaySize = size ?? null
     this.renderSize = this.replaySize
     hooks.get(this)?.frame(false, 0)

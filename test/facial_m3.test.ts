@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readModel } from '../src/runtime/format'
+import { LashSpring, browCurveDelta, sanitizeBrowStyle } from '../src/runtime/facial'
 import { defaultParams, defaultTuning } from '../src/runtime/params'
 import { Puppet, defaultRig, type BrowStyle, type LayerDef, type ModelDef } from '../src/runtime/puppet'
+import { ToggleStore } from '../src/runtime/toggles'
 
 function makeEyeBrowModel(withBrowLines = true): ModelDef {
   const browLines = withBrowLines
@@ -100,8 +102,9 @@ function makeDeformPuppet(model: ModelDef, { lidCurveActive = true, browStyle = 
   p.nasal = {}
   p.lidCurve = true
   p.lidCurveActive = lidCurveActive
-  p.lash = { l: 0, lv: 0, prevL: 1, shutL: false, r: 0, rv: 0, prevR: 1, shutR: false }
-  p.initToggles(model.layers)
+  p.lashSpring = new LashSpring()
+  p.toggleStore = new ToggleStore()
+  p.toggleStore.init(model.layers, model.toggles)
   p.setBrowStyle(browStyle)
 
   const A = model.anchors
@@ -233,10 +236,10 @@ test('lashBounce springs at blink-open end on lidCurve models, settles to exact 
   p.update(1 / 60)
   p.params.eyeLOpen = 0.95
   p.update(1 / 60)
-  const peak1 = p.lash.l
+  const peak1 = p.lashSpring.l
   p.params.eyeLOpen = 1.0
   p.update(1 / 60)
-  const peak2 = Math.max(peak1, p.lash.l)
+  const peak2 = Math.max(peak1, p.lashSpring.l)
   assert.ok(peak2 > 0.015 && peak2 <= 0.07, `expected bounded lash bounce peak, got ${peak2}`)
 
   // Upper eye vertex (y < pivot) shifts upward slightly; lower vertex (y > pivot) does not!
@@ -249,15 +252,15 @@ test('lashBounce springs at blink-open end on lidCurve models, settles to exact 
 
   // Settles back to exact 0 within 0.5s
   for (let i = 0; i < 35; i++) p.update(1 / 60)
-  assert.equal(p.lash.l, 0, 'lash bounce settles back to exact 0')
-  assert.equal(p.lash.lv, 0, 'lash velocity settles back to exact 0')
+  assert.equal(p.lashSpring.l, 0, 'lash bounce settles back to exact 0')
+  assert.equal(p.lashSpring.lv, 0, 'lash velocity settles back to exact 0')
 
   // tuning.lashBounce = 0 turns it completely off
   const pOff = makeDeformPuppet(m, { lidCurveActive: true })
   pOff.tuning.lashBounce = 0
   pOff.params.eyeLOpen = 0.0; pOff.update(1 / 60)
   pOff.params.eyeLOpen = 0.95; pOff.update(1 / 60)
-  assert.equal(pOff.lash.l, 0, 'lashBounce=0 keeps lash strictly at 0')
+  assert.equal(pOff.lashSpring.l, 0, 'lashBounce=0 keeps lash strictly at 0')
 })
 
 test('3-point curved brows deform inner/mid/outer distinctly, respect browCap, and no-op without brow_lines', () => {
@@ -334,8 +337,24 @@ test('render() applies over_bangs_alpha on neutral brows, prevents double brows 
   drawn.length = 0
   p.expr.angry = 0
   p.setToggle('eye_shine_star', true)
-  p.stepToggles(0.25)
+  p.toggleStore.step(0.25)
   p.render()
   assert.ok(!drawn.some((d) => d.id === 'shine_L'), 'original shine_L must be hidden when replacement star shine is ON')
   assert.ok(drawn.some((d) => d.id === 'c_eye_shine_star_L' && d.alpha === 1), 'replacement star shine must draw at full alpha 1.0')
+})
+
+test('pure facial helpers: sanitizeBrowStyle, browCurveDelta, and LashSpring stay zero at rest', () => {
+  assert.equal(sanitizeBrowStyle({ over_bangs_alpha: 1, curve: [0, 0, 0] }), null)
+  assert.deepEqual(sanitizeBrowStyle({ over_bangs_alpha: 0.4, curve: [2, -3, 0.5] }), { over_bangs_alpha: 0.4, curve: [1, -1, 0.5] })
+  assert.equal(browCurveDelta(0, [0, 0, 0], 10, 10), 0)
+  assert.ok(browCurveDelta(0, [1, 0, 0], 10, 10) > 9.9)
+  assert.ok(browCurveDelta(0.5, [0, -1, 0], 10, 10) < -9.9)
+  const sp = new LashSpring()
+  sp.trigger(1 / 60, 0, 0, true, 1, 1)
+  sp.trigger(1 / 60, 0.95, 0.95, true, 1, 1)
+  sp.step(1 / 60)
+  assert.ok(sp.l > 0 && sp.r > 0)
+  sp.reset(1, 1)
+  assert.equal(sp.l, 0)
+  assert.equal(sp.r, 0)
 })
