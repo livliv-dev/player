@@ -461,14 +461,19 @@ export function fullBodyHemWave(
   waveGain: number,
   out: [number, number],
   splitLayer = false,
+  skirtTopY?: number,
 ): void {
   if (B.hem_y == null) return
   const fw = fb.fw
-  const top = fb.hy - (splitLayer ? 0.32 : 0.40) * fw
-  if (y <= top) return
   const hem = B.hem_y
+  // For a separated skirt layer, pivot smoothly from the true waistband (`skirtTopY` or ~1.15 fw above hips)
+  // down to `hem_y` so pleats swing as one continuous pendulum arc with ZERO mid-skirt hinge kink!
+  const top = splitLayer
+    ? (skirtTopY != null ? Math.min(skirtTopY, hem - 0.5 * fw) : fb.hy - 1.15 * fw)
+    : fb.hy - 0.40 * fw
+  if (y <= top) return
   const g = splitLayer
-    ? (y <= hem ? Math.pow(Math.min(1, Math.max(0, (y - top) / Math.max(1, hem - top))), 1.25) : 1)
+    ? (y <= hem ? Math.pow(Math.min(1, Math.max(0, (y - top) / Math.max(1, hem - top))), 1.45) : 1)
     : (y <= hem
       ? Math.pow(Math.min(1, Math.max(0, (y - top) / Math.max(1, hem - top))), 1.6)
       : 1 - smooth(hem, hem + 0.45 * fw, y))
@@ -492,29 +497,31 @@ export function fullBodyHemWave(
     return
   }
 
-  // Dedicated separated skirt layer: full 2.5D cloth dynamics with ZERO impact on the legs underneath!
+  // Dedicated separated skirt layer: true rigid-circumference 2.5D cloth pendulum + gentle pleat ripple
+  // with ZERO inward edge-crushing and ZERO impact on the straight legs underneath!
   const u = Math.max(-1.2, Math.min(1.2, rawU))
   const wScale = Math.min(1.5, Math.max(0, waveGain ?? 1)) * physicsScale
   const yawN = Math.max(-1, Math.min(1, bodyYaw / 20))
-  const dressScale = Math.min(1.6, Math.max(1.0, halfW / (0.95 * fw)))
+  const dressScale = Math.min(1.4, Math.max(1.0, halfW / (0.95 * fw)))
   const baseHemX = hemX * dressScale
 
-  let dx = baseHemX + (x - hx0) * 0.020 * breath
+  let dx = baseHemX + (x - hx0) * 0.018 * breath
   let dy = 0
   if (wScale > 0) {
-    // 1) Whole-garment 2.5D bell rotation on torso yaw
-    const bellRotX = (yawN * 0.11 * fw * dressScale * (1 - 0.20 * u * u) - yawN * Math.abs(u) * u * 0.065 * fw * dressScale) * wScale
-    const bellRotY = -yawN * u * 0.048 * fw * wScale
-    // 2) Traveling multi-pleat cloth wave across the skirt pleats
-    const phase = u * 4.2 - yawN * 1.3 - (baseHemX / Math.max(1, halfW)) * 2.4
-    const pleatAmp = (0.022 * fw + 0.055 * fw * Math.abs(yawN) + 0.14 * Math.abs(baseHemX)) * wScale
-    const pleatX = Math.sin(phase + time * 2.1) * pleatAmp * (0.5 + 0.5 * (1 - u * u * 0.45))
-    const pleatY = Math.cos(phase + time * 2.1) * pleatAmp * 0.20
-    // 3) Asymmetric trailing-edge flare driven by hem displacement & velocity
-    const flare = (baseHemX * 0.36 + hemV * dressScale * 0.026) * u * Math.abs(u) * 0.55 * wScale
-    // 4) Centrifugal pendulum arc lift on swinging outer skirt edges
-    const lift = -Math.min(0.085 * fw * dressScale, Math.abs(baseHemX) * 0.20 * Math.abs(u)) * wScale
-    dx += bellRotX + pleatX + flare
+    // 1) Whole-garment 2.5D bell shift & gentle perspective tilt on torso yaw (preserves skirt silhouette width!)
+    const bellRotX = yawN * 0.055 * fw * dressScale * (1 - 0.12 * u * u) * wScale
+    const bellRotY = -yawN * u * 0.014 * fw * wScale
+    // 2) Traveling multi-pleat cloth wave across the skirt pleats (tapers gently at outer silhouette edges)
+    const phase = u * 4.2 - yawN * 1.2 - (baseHemX / Math.max(1, halfW)) * 2.0
+    const pleatAmp = (0.012 * fw + 0.020 * fw * Math.abs(yawN) + 0.045 * Math.abs(baseHemX)) * wScale
+    const pleatX = Math.sin(phase + time * 2.1) * pleatAmp * (0.35 + 0.65 * Math.max(0, 1 - u * u * 0.5))
+    const pleatY = Math.cos(phase + time * 2.1) * pleatAmp * 0.16
+    // 3) Symmetric centrifugal outward bell flare proportional to swing speed/amplitude (NEVER compresses one side!)
+    const swingMag = Math.abs(baseHemX) + Math.abs(hemV) * dressScale * 0.04
+    const outwardFlare = Math.min(0.032 * fw * dressScale, swingMag * 0.11) * u * wScale
+    // 4) Gentle pendulum arc lift on swinging skirt (capped so hem stays clean over thighs)
+    const lift = -Math.min(0.024 * fw * dressScale, Math.abs(baseHemX) * 0.07 * (0.3 + 0.7 * Math.abs(u))) * wScale
+    dx += bellRotX + pleatX + outwardFlare
     dy += bellRotY + pleatY + lift
   }
   out[0] += dx * mask

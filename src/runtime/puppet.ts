@@ -630,6 +630,8 @@ export class Puppet {
   private fbParts = false
   /** full-body hem mode for current layer: 'split' on dedicated skirt layer, 'merged' on single-layer body, 'none' on legs beneath split skirt */
   private fbHemMode: 'none' | 'merged' | 'split' = 'none'
+  /** waistband pivot Y for a separated skirt layer so pleats arc smoothly from waist to hem */
+  private fbSkirtTop: number | undefined
   /** true when the loaded full-body model has a separated skirt layer above body/legs */
   private hasSplitSkirt = false
   /** a full-body model's pose, worked out once per change (bodyOffset runs for every vertex): the waist's and the
@@ -1762,7 +1764,7 @@ export class Puppet {
     if (this.fbHemMode !== 'none') {
       fullBodyHemWave(
         x, y, fb, B, m.hem, m.hemV, m.breath, this.body.yaw, this.time,
-        this.physicsScale, this.fullBodyWave ?? 1, out, this.fbHemMode === 'split',
+        this.physicsScale, this.fullBodyWave ?? 1, out, this.fbHemMode === 'split', this.fbSkirtTop,
       )
     }
   }
@@ -1785,12 +1787,12 @@ export class Puppet {
     if (this.model.anchors.body!.hem_y == null) return
     m.breath = Math.sin(t * 1.7) * k  // the hem's slow breath across its width (partsOffset)
     if (split) {
-      const waistDrive = (fb.hy - A.neck_y) * Math.sin(v.aw) * 0.42 * fbWave
-      const yawDrive = slide * 1.15 * fbWave
-      const push = -k * FB_HEM_LAG * (1 + 0.85 * fbWave) * (m.hs + (fb.ankleY - fb.hy) * Math.sin(v.aa) * 0.6 + waistDrive + yawDrive)
-      const wind = k * FB_HEM_WIND * (1 + 0.85 * fbWave) * fw * (Math.sin(t * 1.3) + 0.5 * Math.sin(t * 2.9 + 0.6))
-      const hemLim = FB_HEM_MAX * (1 + 0.55 * fbWave) * fw
-      m.hemV += (-FB_HEM_K * (m.hem - push - wind) - FB_HEM_C * 0.78 * m.hemV - m.hv * 0.55 * fbWave) * dt
+      const waistDrive = (fb.hy - A.neck_y) * Math.sin(v.aw) * 0.26 * fbWave
+      const yawDrive = slide * 0.72 * fbWave
+      const push = -k * FB_HEM_LAG * (1 + 0.35 * fbWave) * (m.hs + (fb.ankleY - fb.hy) * Math.sin(v.aa) * 0.6 + waistDrive + yawDrive)
+      const wind = k * FB_HEM_WIND * (1 + 0.45 * fbWave) * fw * (Math.sin(t * 1.3) + 0.5 * Math.sin(t * 2.9 + 0.6))
+      const hemLim = FB_HEM_MAX * (1 + 0.15 * fbWave) * fw
+      m.hemV += (-FB_HEM_K * (m.hem - push - wind) - FB_HEM_C * 0.94 * m.hemV - m.hv * 0.28 * fbWave) * dt
       m.hem = Math.max(-hemLim, Math.min(hemLim, m.hem + m.hemV * dt))
     } else {
       const push = -k * FB_HEM_LAG * (m.hs + (fb.ankleY - fb.hy) * Math.sin(v.aa) * 0.6)
@@ -2072,6 +2074,7 @@ export class Puppet {
       const isSplitSkirt = L.def.id === 'skirt' || L.def.role === 'skirt'
       this.fbParts = !!this.fb && L.def.group === 'body'
       this.fbHemMode = !this.fb || L.def.group !== 'body' ? 'none' : hasSplitSkirt ? (isSplitSkirt ? 'split' : 'none') : 'merged'
+      this.fbSkirtTop = isSplitSkirt ? L.def.y + 0.08 * L.def.h : undefined
       // a layer not drawn this frame (an expression that is off, closed lashes on an open eye) is not moved either;
       // measuring keyforms needs every layer where the rig puts it
       if (!this.kfOff && !this.shown(L)) continue

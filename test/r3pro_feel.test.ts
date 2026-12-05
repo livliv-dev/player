@@ -253,10 +253,14 @@ test('dynamics.ts: fullBodyHemWave enforces 0.000 px foot drift, 0.000 px outer-
   assert.ok(Math.abs(mergedInside[0]) > 10 && Math.abs(mergedInside[0]) <= 0.16 * fb.fw, `merged body hem must stay gently capped, got ${mergedInside}`)
   assert.equal(mergedInside[1], 0, 'merged body hem must not vertically pull thighs')
 
-  // 2) Separated skirt layer (splitLayer=true): full 2.5D cloth bell rotation, multi-pleat wave & lift!
+  // 2) Separated skirt layer (splitLayer=true): silky 2.5D cloth pendulum & outward bell flare (NEVER crushes skirt width!)
   const splitInside: [number, number] = [0, 0]
   fullBodyHemWave(1000, 1545, fb, B, 32, 40, 0.5, 18, 1.3, 1, 1, splitInside, true)
-  assert.ok(Math.abs(splitInside[0]) > 45 && Math.abs(splitInside[1]) > 8, `split skirt layer should move richly in 2.5D, got ${splitInside}`)
+  assert.ok(Math.abs(splitInside[0]) > 40 && Math.abs(splitInside[1]) > 3, `split skirt layer should move richly in 2.5D, got ${splitInside}`)
+  const leftNeg: [number, number] = [0, 0], rightNeg: [number, number] = [0, 0]
+  fullBodyHemWave(460, 1545, fb, B, -55, -20, 0, -18, 2.0, 1, 1, leftNeg, true)
+  fullBodyHemWave(1070, 1545, fb, B, -55, -20, 0, -18, 2.0, 1, 1, rightNeg, true)
+  assert.ok((1070 + rightNeg[0]) - (460 + leftNeg[0]) >= (1070 - 460) * 0.96, `negative hem swing must not crush skirt width: L=${leftNeg[0].toFixed(1)} R=${rightNeg[0].toFixed(1)}`)
 
   // 3) Hanging wrist OUTSIDE hem_x on merged body: strictly 0.000 px!
   const wrist: [number, number] = [0, 0]
