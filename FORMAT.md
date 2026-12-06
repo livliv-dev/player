@@ -57,7 +57,7 @@ All coordinates are pixels of the drawing (`canvas`): origin top left, y down.
 | `canvas` | `[width, height]` | yes | integers, 16–8192 |
 | `profile` | object | | §5 |
 | `rig` | object | | rig settings (Appendix C); a missing one takes the player's default |
-| `tuning` | object | | the owner's feel settings, 1 = default (§5); 4.4 adds `lash_bounce` |
+| `tuning` | object | | the owner's feel settings, 1 = default (§5); 4.4 adds `lash_bounce`, `hair_gloss`, `bangs_shadow` |
 | `brow_style` | object | | 4.4: optional `{ over_bangs_alpha, curve: [inner, mid, outer] }` |
 | `toggles` | object[] | | 4.4: optional toggle slots `{ id, group?, default?, label?, hotkey? }`, orthogonal to `expressions` |
 | `anchors` | object | yes | where the head, face, neck, eyes … are (§5) |

@@ -2615,12 +2615,14 @@ export class Puppet {
     }
     let ref = 0
     const hasSepBlend = typeof gl.blendFuncSeparate === 'function'
-    const shadowOn = hasSepBlend && (this.bangsShadow ?? 1) > 0 && this.physicsScale > 0 && !this.headHidden && !this.only
+    const effShadow = this.tuning.bangsShadow !== undefined ? this.tuning.bangsShadow : (this.bangsShadow ?? 1)
+    const effGloss = this.tuning.hairGloss !== undefined ? this.tuning.hairGloss : (this.hairGloss ?? 1)
+    const shadowOn = hasSepBlend && effShadow > 0 && this.physicsScale > 0 && !this.headHidden && !this.only
       && this.bangsDepth > 0 && this.model.profile?.id !== 'mascot'
       && !this.hidden.has('face') && !this.hidden.has('front_hair')
-    const glossOn = hasSepBlend && (this.hairGloss ?? 1) > 0 && this.physicsScale > 0 && !this.headHidden && !this.only
+    const glossOn = hasSepBlend && effGloss > 0 && this.physicsScale > 0 && !this.headHidden && !this.only
       && this.model.profile?.id !== 'mascot'
-    const gs = Math.min(1.5, this.hairGloss ?? 1)
+    const gs = Math.min(1.5, effGloss)
     let headCtrX = hd.cx, headCtrY = hd.cy
     if (glossOn) {
       const nb: [number, number] = [0, 0], hp: [number, number] = [0, 0]
@@ -2642,7 +2644,7 @@ export class Puppet {
         const dh = this.hairField
         const flAvg = dh ? 0.5 * (dh.frontL[0].x + dh.frontL[1].x + dh.frontR[0].x + dh.frontR[1].x) : 0
         const bangX = (this.chains.front[0].x + this.chains.front[1].x + flAvg) * 0.5
-        const bs = Math.min(1.6, this.bangsShadow ?? 1)
+        const bs = Math.min(1.6, effShadow)
         const sdx = (-angX * 0.032 * fh + bangX * 0.36) * bs
         const sdy = (0.025 * fh + angY * 0.020 * fh) * bs
         if (!this.shadowVerts || this.shadowVerts.length < L.out.length) this.shadowVerts = new Float32Array(L.out.length)

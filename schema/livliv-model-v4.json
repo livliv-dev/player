@@ -185,7 +185,9 @@
         "parts_ear": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the ears' motion, times parts (the product at most 2); 0 off." },
         "parts_cheek": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the cheeks' give, times parts (the product at most 2); 0 off." },
         "parts_mass": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the masses' sway, times parts (the product at most 2); 0 off." },
-        "lash_bounce": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: eyelash end-of-blink damped bounce on lidCurve models; 0 off, 1 default." }
+        "lash_bounce": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: eyelash end-of-blink damped bounce on lidCurve models; 0 off, 1 default." },
+        "hair_gloss": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: 2.5D dynamic anime hair specular gloss and turn shading intensity; 0 off, 1 default." },
+        "bangs_shadow": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: 2.5D dynamic bangs cast shadow onto the face; 0 off, 1 default." }
       },
       "patternProperties": { "^x-": {} },
       "additionalProperties": false

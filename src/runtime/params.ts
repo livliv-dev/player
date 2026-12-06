@@ -67,11 +67,15 @@ export type Tuning = {
   partsEar?: number; partsCheek?: number; partsMass?: number
   /** eyelash end-of-blink damped bounce on lidCurve models: 0 is off (Rest frame identical either way), 1 default */
   lashBounce?: number
+  /** 2.5D dynamic anime hair specular gloss & turn shading intensity: 0 off, 1 default, up to 1.5 */
+  hairGloss?: number
+  /** 2.5D dynamic bangs cast shadow onto the face: 0 off, 1 default, up to 1.5 */
+  bangsShadow?: number
 }
 export const defaultTuning = (): Tuning => ({ turn: 1, nod: 1, hair: 1, blink: 1, expr: 1, mouth: 1, breath: 1, gaze: 1 })
 /** every feel setting's name this player knows (Tuning's keys)
  *  @internal */
-export const TUNING_KEYS: readonly (keyof Tuning)[] = ['turn', 'nod', 'hair', 'hairFront', 'hairBack', 'hairSway', 'hairRest', 'blink', 'expr', 'mouth', 'breath', 'gaze', 'fringe', 'parts', 'partsEar', 'partsCheek', 'partsMass', 'lashBounce']
+export const TUNING_KEYS: readonly (keyof Tuning)[] = ['turn', 'nod', 'hair', 'hairFront', 'hairBack', 'hairSway', 'hairRest', 'blink', 'expr', 'mouth', 'breath', 'gaze', 'fringe', 'parts', 'partsEar', 'partsCheek', 'partsMass', 'lashBounce', 'hairGloss', 'bangsShadow']
 /** a model's own feel settings, as this player plays them: only the keys it knows and valid finite values from 0 up
  *  (unknown keys from newer formats or writer `x-*` extensions stay on the model file and do not leak into player.tuning)
  *  @internal */
