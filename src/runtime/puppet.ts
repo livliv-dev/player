@@ -633,7 +633,8 @@ export class Puppet {
   private fbHemMode: 'none' | 'merged' | 'split' = 'none'
   /** waistband pivot Y for a separated skirt layer so pleats arc smoothly from waist to hem */
   private fbSkirtTop: number | undefined
-  /** true when the loaded full-body model has a separated skirt layer above body/legs */
+  /** true when the loaded full-body model has a separated skirt layer above body/legs (it drapes only with
+   *  tuning.fullBodyWave; unset, the model's body layers take the hem as before it) */
   private hasSplitSkirt = false
   /** a full-body model's pose, worked out once per change (bodyOffset runs for every vertex): the waist's and the
    *  ankles' turns (rad, with their cos / sin), the hips' shift, the crouch and the dip (model px) */
@@ -1801,11 +1802,25 @@ export class Puppet {
       const band = y < fb.hy ? smooth(fb.hy - 1.3 * fw, fb.hy - 0.2 * fw, y) : below
       out[1] += m.tanTilt * (x - fb.hx) * band
     }
-    if (this.fbHemMode !== 'none') {
-      fullBodyHemWave(
-        x, y, fb, B, m.hem, m.hemV, m.breath, this.body.yaw, this.time,
-        this.physicsScale, this.tuning.fullBodyWave ?? 0, out, this.fbHemMode === 'split', this.fbSkirtTop,
-      )
+    const wave = this.tuning.fullBodyWave ?? 0
+    if (wave > 0) {
+      if (this.fbHemMode !== 'none') {
+        fullBodyHemWave(
+          x, y, fb, B, m.hem, m.hemV, m.breath, this.body.yaw, this.time,
+          this.physicsScale, wave, out, this.fbHemMode === 'split', this.fbSkirtTop,
+        )
+      }
+      return
+    }
+    // tuning.fullBodyWave unset (or 0): the hem as before it, a skirt layer or not
+    const top = fb.hy - 0.4 * fw
+    if (B.hem_y != null && y > top) {
+      const hem = B.hem_y
+      const g = y <= hem ? Math.pow(Math.min(1, Math.max(0, (y - top) / Math.max(1, hem - top))), 1.6) : 1 - smooth(hem, hem + 0.45 * fw, y)
+      if (g > 0) {
+        const hx0 = B.hem_x ? (B.hem_x[0] + B.hem_x[1]) / 2 : fb.hx
+        out[0] += (m.hem + (x - hx0) * 0.012 * m.breath) * g
+      }
     }
   }
 
@@ -1815,8 +1830,9 @@ export class Puppet {
   private stepFb(dt: number) {
     const fb = this.fb!, m = this.fbm, t = this.time, A = this.model.anchors, fw = fb.fw, k = this.physicsScale
     const v = this.fbPose()
-    const split = !!this.hasSplitSkirt
-    const fbWave = split && (this.tuning.fullBodyWave ?? 0) > 0 ? Math.min(1.5, this.tuning.fullBodyWave ?? 0) : 0
+    // a skirt layer of its own drapes only with tuning.fullBodyWave: unset, the hem springs as before it
+    const split = this.hasSplitSkirt && (this.tuning.fullBodyWave ?? 0) > 0
+    const fbWave = split ? Math.min(1.5, this.tuning.fullBodyWave ?? 0) : 0
     const slide = (this.body.yaw / 30) * FB_GAIN * 1.4 * fw * 0.16, leanMove = Math.sin(v.aw) * (fb.hy - A.neck_y)
     const idle = FB_HIP_IDLE * fw * (Math.sin((t * 2 * Math.PI) / 8.6) * 0.75 + Math.sin((t * 2 * Math.PI) / 3.9 + 1.1) * 0.25)
     const target = k * (FB_HIP_SLIDE * slide - FB_HIP_BACK * leanMove + this.fbIdle * idle)
@@ -2115,7 +2131,7 @@ export class Puppet {
     }
     const browCurve = !this.kfOff ? this._browStyle?.curve : undefined
     const hasBrowCurve = !!browCurve && (browCurve[0] !== 0 || browCurve[1] !== 0 || browCurve[2] !== 0)
-    const hasSplitSkirt = !!this.fb && (this.hasSplitSkirt || this.layers.some((X) => X.def.id === 'skirt' || X.def.role === 'skirt'))
+    const hasSplitSkirt = this.hasSplitSkirt && (this.tuning.fullBodyWave ?? 0) > 0
     for (const L of this.layers) {
       const isSplitSkirt = L.def.id === 'skirt' || L.def.role === 'skirt'
       this.fbParts = !!this.fb && L.def.group === 'body'
