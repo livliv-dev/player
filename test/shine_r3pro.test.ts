@@ -34,11 +34,11 @@ function makeUnchainedShineModel(): ModelDef {
   })
 }
 
-function makeHeadlessPuppet(model: ModelDef) {
+function makeHeadlessPuppet(model: ModelDef, eyeShine = 1) {
   const p = Object.create(Puppet.prototype) as Puppet & Record<string, any>
   p.model = model
   p.params = defaultParams()
-  p.tuning = defaultTuning()
+  p.tuning = { ...defaultTuning(), eyeShine }  // tuning.eyeShine: a model that turns it on
   p.rig = defaultRig()
   p.expr = {}
   p.smileShown = 0
@@ -161,6 +161,17 @@ test('unchained model shine_L and shine_R follow gaze parallax and twinkle when 
   const wRest = shineL.rest[2] - shineL.rest[0]
   const wTwinkle = shineL.out[2] - shineL.out[0]
   assert.notEqual(Math.round(wTwinkle * 10000), Math.round(wRest * 10000), 'shine_L should breathe/twinkle when time > 0')
+})
+
+test('without tuning.eyeShine an unchained model\'s highlights stay where they are (as before): no parallax, no twinkle', () => {
+  const p = makeHeadlessPuppet(makeUnchainedShineModel(), 0)
+  assert.equal(p.chained, false)
+  p.params.eyeBallX = 1.0
+  p.params.eyeBallY = 0.5
+  p.time = 0.75
+  p.deform()
+  const shineL = p.byId.get('shine_L')
+  for (let i = 0; i < shineL.out.length; i++) assert.equal(shineL.out[i], shineL.rest[i], `shine_L[${i}] moved`)
 })
 
 test('unchained model shine_L inherits sibling iris_L half-blink drop and soft mask', () => {

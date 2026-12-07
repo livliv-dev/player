@@ -71,9 +71,8 @@ function makeHeadless(model: ModelDef) {
   }
   p.drive = { x: 0, y: 0, vx: 0, vy: 0, ax: 0, ay: 0, started: false }
   p.pv = { roll: NaN, cr: NaN, dp: NaN, mx: NaN, hs: NaN, tilt: NaN, aw: 0, cw: 1, sw: 0, aa: 0, ca: 1, sa: 0, x: 0, y: 0, dip: 0 }
-  p.eyeJelly = 1
-  p.bangsShadow = 1
-  p.hairWave = 1
+  // the effects these tests measure are off unless turned on (tuning): a model that declares them
+  p.tuning = { ...defaultTuning(), eyeJelly: 1, bangsShadow: 1, hairWave: 1 }
   p.resetPhysics()
   p.hxC = { ax: NaN, ay: NaN, az: NaN, t: NaN, n: NaN, ry: NaN, rp: NaN, rr: NaN, pe: NaN, cy: 1, sy: 0, cp: 1, sp: 0, cr: 1, sr: 0 }
   p.mouthFrame = 0
@@ -177,7 +176,7 @@ test('Multi-phase hair wave gives distinct center vs outer bang strand phase and
   )
 
   // hairWave = 0 disables companion lag cleanly
-  p.hairWave = 0
+  p.tuning = { ...p.tuning, hairWave: 0 }
   p.update(1 / 60)
   assert.equal(p.frontLag[0].x, 0)
   assert.equal(p.frontLag[1].x, 0)
@@ -199,10 +198,8 @@ test('Rapid double-blink shuts lid tight despite positive reopen overshoot, and 
   const expectedTopY = py + (eyeL.rest[1] - py) * 0.12
   assert.ok(Math.abs(eyeL.out[1] - expectedTopY) < 0.05, `closed eye cracked open: got ${eyeL.out[1]} vs ${expectedTopY}`)
 
-  // Partial mock instance missing wave/jelly/shadow fields must default cleanly without NaN
-  delete p.hairWave
-  delete p.eyeJelly
-  delete p.bangsShadow
+  // feel settings without the wave/jelly/shadow keys (off) never produce NaN
+  p.tuning = defaultTuning()
   p.params.angleX = 18
   p.params.eyeLOpen = 1
   p.update(1 / 60)

@@ -51,7 +51,7 @@ function makeDeformPuppet(model: ModelDef, { lidCurveActive = true, browStyle = 
   const p = Object.create(Puppet.prototype) as Puppet & Record<string, any>
   p.model = model
   p.params = defaultParams()
-  p.tuning = defaultTuning()
+  p.tuning = { ...defaultTuning(), lashBounce: 1, eyeShine: 1 }  // a model that turns these on
   p.rig = defaultRig()
   p.expr = {}
   p.smileShown = 0

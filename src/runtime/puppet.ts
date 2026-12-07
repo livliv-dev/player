@@ -581,20 +581,6 @@ export class Puppet {
   hairField: HairFieldState = createHairField()
   /** R3-Pro Eye Jelly 2.0 state (see dynamics.ts) */
   jelly: Record<'L' | 'R', EyeJelly> = { L: createEyeJelly(), R: createEyeJelly() }
-  /** R3-Pro Eye Jelly physics (0 = off; strictly 0 at rest / physicsScale === 0) */
-  eyeJelly = 1
-  /** R3-Pro 2.5D dynamic multiplicative bangs cast shadow over face skin (0 = off; skipped when physicsScale === 0) */
-  bangsShadow = 1
-  /** R3-Pro L/R independent hair dynamics & multi-phase strand wave (0 = off; strictly 0 at rest / physicsScale === 0) */
-  hairWave = 1
-  /** R3-Pro 3D facial relief (nose/cheek/eye-socket depth + far-eye perspective + glasses standoff; strictly 0 at front rest) */
-  facialRelief = 1
-  /** R3-Pro 2.5D dynamic hair angel-ring gloss + turn side shading + eye-socket depth shadow (0 = off) */
-  hairGloss = 1
-  /** R3-Pro VBridger-lite talking & smile expressive micro-coupling (0 = off) */
-  talkCoupling = 1
-  /** R3-Pro full-body organic hem multi-pleat wave & trailing-edge flare (0 = off; 0.00 px foot drift) */
-  fullBodyWave = 1
   get frontLag(): [Spring2, Spring2] { return (this.hairField ??= createHairField()).frontL }
   private hairBuf = new Float64Array(12)
   private shadowVerts: Float32Array | null = null
@@ -1633,10 +1619,10 @@ export class Puppet {
     }
     const bu = E ? u / ex : u, bv = E ? v / (v < 0 ? E[1] : E[2]) : v
     const bulge = R.bulge * Math.max(0, q === 1 ? 1 - bu * bu - bv * bv : 1 - Math.pow(bu * bu + bv * bv, q))
-    const reliefOn = !this.kfOff && (this.facialRelief ?? 1) > 0 && this.model.profile?.id !== 'mascot' && !(this.keys?.length > 0)
+    const reliefOn = !this.kfOff && (this.tuning.facialRelief ?? 0) > 0 && this.model.profile?.id !== 'mascot' && !(this.keys?.length > 0)
     const { cy, sy, cp, sp, cr, sr } = this.headTrig(P)
     const turnAmt = Math.hypot(sy, sp)
-    const dz = reliefOn && turnAmt > 1e-4 ? facialReliefZ(u, v, this.facialRelief ?? 1, sy) : 0
+    const dz = reliefOn && turnAmt > 1e-4 ? facialReliefZ(u, v, this.tuning.facialRelief ?? 0, sy) : 0
     const z = bulge + depth + dz
     let u2 = u * cy + z * sy
     const z2 = -u * sy + z * cy
@@ -1646,7 +1632,7 @@ export class Puppet {
       const headMask = 1 - smooth(0.95, 1.25, Math.hypot(u, v))
       const jawOuter = Math.max(smooth(0.56, 0.94, Math.abs(u)), smooth(0.18, 0.62, v)) * headMask
       if (jawOuter > 0) {
-        const kP = 0.16 * jawOuter * Math.min(1.5, this.facialRelief ?? 1)
+        const kP = 0.16 * jawOuter * Math.min(1.5, this.tuning.facialRelief ?? 0)
         const zYaw = Math.max(-0.45, Math.min(0.45, -u * sy))
         const pScale = 1 / Math.max(0.88, 1 - kP * zYaw)
         u2 *= pScale
@@ -1677,7 +1663,7 @@ export class Puppet {
     const yaw = this.body.yaw / 30
     const bw = 1.4 * fw
     const u = Math.max(-1.6, Math.min(1.6, (x - h.cx) / bw))
-    const twistGain = (this.facialRelief ?? 1) > 0 && !this.kfOff ? Math.min(1.5, this.facialRelief ?? 1) : 0
+    const twistGain = (this.tuning.facialRelief ?? 0) > 0 && !this.kfOff ? Math.min(1.5, this.tuning.facialRelief ?? 0) : 0
     dx += yaw * bw * 0.16 * Math.pow(t, 1.2) * (1 - 0.18 * u * u) + yaw * (x - h.cx) * (-0.04 - 0.055 * twistGain) * Math.sign(u) * t
     if (twistGain > 0 && yaw !== 0) dy += shoulderTwistDy(u, t, yaw, h.ry, twistGain)
     // lean: rotate the upper body about a pivot below the hips
@@ -1711,7 +1697,7 @@ export class Puppet {
     const yaw = (this.body.yaw / 30) * FB_GAIN
     const bw = 1.4 * fb.fw
     const u = Math.max(-1.6, Math.min(1.6, (x - h.cx) / bw))
-    const twistGain = (this.facialRelief ?? 1) > 0 && !this.kfOff ? Math.min(1.5, this.facialRelief ?? 1) : 0
+    const twistGain = (this.tuning.facialRelief ?? 0) > 0 && !this.kfOff ? Math.min(1.5, this.tuning.facialRelief ?? 0) : 0
     if (twistGain > 0 && yaw !== 0 && t > 0) {
       const tw: [number, number] = [0, 0]
       fullBodyTorsoTwist(u, t, yaw, bw, h.ry, twistGain, tw)
@@ -1765,7 +1751,7 @@ export class Puppet {
     const lean = (this.body.roll * FB_GAIN * Math.PI) / 180, lim = (FB_CAM_SWAY * Math.PI) / 180
     // a soft limit: a hard one stopped the sway dead at 3 degrees while the head still turned
     const cam = lim * Math.tanh(Math.atan2(this.move.x * fb.uw, Math.max(1, fb.ankleY - A.neck_y)) / lim)
-    const fbWave = !this.kfOff && (this.fullBodyWave ?? 1) > 0 ? Math.min(1.5, this.fullBodyWave ?? 1) : 0
+    const fbWave = !this.kfOff && (this.tuning.fullBodyWave ?? 0) > 0 ? Math.min(1.5, this.tuning.fullBodyWave ?? 0) : 0
     // Coordinated contrapposto waist lean on yaw turns (strictly 0 when body.yaw === 0; feet stay 0.000 px locked!)
     const yawLean = (this.body.yaw / 30) * 0.042 * fbWave
     const aw = lean * (1 - FB_ANKLE) - FB_SHOULDER_ANSWER * m.tilt + yawLean, aa = lean * FB_ANKLE + cam
@@ -1818,7 +1804,7 @@ export class Puppet {
     if (this.fbHemMode !== 'none') {
       fullBodyHemWave(
         x, y, fb, B, m.hem, m.hemV, m.breath, this.body.yaw, this.time,
-        this.physicsScale, this.fullBodyWave ?? 1, out, this.fbHemMode === 'split', this.fbSkirtTop,
+        this.physicsScale, this.tuning.fullBodyWave ?? 0, out, this.fbHemMode === 'split', this.fbSkirtTop,
       )
     }
   }
@@ -1830,7 +1816,7 @@ export class Puppet {
     const fb = this.fb!, m = this.fbm, t = this.time, A = this.model.anchors, fw = fb.fw, k = this.physicsScale
     const v = this.fbPose()
     const split = !!this.hasSplitSkirt
-    const fbWave = split && (this.fullBodyWave ?? 1) > 0 ? Math.min(1.5, this.fullBodyWave ?? 1) : 0
+    const fbWave = split && (this.tuning.fullBodyWave ?? 0) > 0 ? Math.min(1.5, this.tuning.fullBodyWave ?? 0) : 0
     const slide = (this.body.yaw / 30) * FB_GAIN * 1.4 * fw * 0.16, leanMove = Math.sin(v.aw) * (fb.hy - A.neck_y)
     const idle = FB_HIP_IDLE * fw * (Math.sin((t * 2 * Math.PI) / 8.6) * 0.75 + Math.sin((t * 2 * Math.PI) / 3.9 + 1.1) * 0.25)
     const target = k * (FB_HIP_SLIDE * slide - FB_HIP_BACK * leanMove + this.fbIdle * idle)
@@ -1990,8 +1976,8 @@ export class Puppet {
     // R3-Pro L/R independent hair dynamics + Eye Jelly 2.0 (see dynamics.ts)
     const hf = (this.hairField ??= createHairField())
     const jelly = (this.jelly ??= { L: createEyeJelly(), R: createEyeJelly() })
-    stepHairField(hf, dt, this.time, P, this.tuning, R.hair, D, R.wind, lim, this.physicsScale, this.hairWave ?? 1, vx, vy, dv.ax, dv.ay, !!this.fb)
-    stepEyeJellyPair(jelly, dt, P, Math.max(40, A.face[2] - A.face[0]), vx, vy, this.physicsScale, this.eyeJelly ?? 1)
+    stepHairField(hf, dt, this.time, P, this.tuning, R.hair, D, R.wind, lim, this.physicsScale, this.tuning.hairWave ?? 0, vx, vy, dv.ax, dv.ay, !!this.fb)
+    stepEyeJellyPair(jelly, dt, P, Math.max(40, A.face[2] - A.face[0]), vx, vy, this.physicsScale, this.tuning.eyeJelly ?? 0)
     this.stepSway(dt)
   }
 
@@ -2036,10 +2022,11 @@ export class Puppet {
     const lift = (v: number) => (v > 0 ? Math.min(1, v) * liftUp : Math.max(-1, v) * liftDown)
     const hf = (this.hairField ??= createHairField())
     const jelly = (this.jelly ??= { L: createEyeJelly(), R: createEyeJelly() })
-    const jellyOn = !this.kfOff && this.physicsScale > 0 && (this.eyeJelly ?? 1) > 0
+    const jellyOn = !this.kfOff && this.physicsScale > 0 && (this.tuning.eyeJelly ?? 0) > 0
+    const shineLive = (this.tuning.eyeShine ?? 0) > 0
     const fhTalk = Math.max(40, A.face[3] - A.face[1])
     const talkC = !this.kfOff && this.model.profile?.id !== 'mascot'
-      ? computeTalkCoupling(P, this.time, fhTalk, this.physicsScale, this.talkCoupling ?? 1)
+      ? computeTalkCoupling(P, this.time, fhTalk, this.physicsScale, this.tuning.talkCoupling ?? 0)
       : { eyeHappySquint: 0, browSpeechLift: 0, irisEmotionScale: 1, cheekLiftPx: 0 }
     const browLift = [
       lift(P.browLY) + (jellyOn ? Math.max(0, jelly.L.lo) * 0.45 * liftUp : 0) + talkC.browSpeechLift * liftUp,
@@ -2055,7 +2042,7 @@ export class Puppet {
     const pt: [number, number] = [0, 0]
     const swayX = this.kfOff ? 0 : this.sway.x
     const sideOn = !!this.rig.hair.side
-    const hw = this.hairWave ?? 1
+    const hw = this.tuning.hairWave ?? 0
     const waveOn = !this.kfOff && this.physicsScale > 0 && hw > 0
     const sWaveF = waveOn ? this.physicsScale * (this.tuning.hairFront ?? this.tuning.hair) : 0
     const sWaveB = waveOn ? this.physicsScale * (this.tuning.hairBack ?? this.tuning.hair) : 0
@@ -2159,8 +2146,9 @@ export class Puppet {
         ix = P.eyeBallX * d.range[0] * gz + (jEye ? jEye.ix : 0)
         iy = -P.eyeBallY * d.range[1] * gz + (jEye ? jEye.iy : 0)
       }
-      // corneal highlights follow model gaze range faithfully + independent water-droplet spring bounce
-      if (shine && d.range) {
+      // highlights follow the gaze on a model with chains (as always), and on any model that turns on tuning.eyeShine,
+      // with the eyes' jelly bounce on top when that is on
+      if (shine && d.range && (shineLive || this.chained)) {
         ix = P.eyeBallX * d.range[0] * gz + (jEye ? jEye.sx : 0)
         iy = -P.eyeBallY * d.range[1] * gz + (jEye ? jEye.sy : 0)
       }
@@ -2178,22 +2166,25 @@ export class Puppet {
       // to the iris during half-blinks (at open = 1, 1 - squash = 0 -> Rest frame is bit-for-bit identical)
       const lidIris = iris && this.irisLid && !!d.pivot && !!d.range && (d.range[0] > 0 || d.range[1] > 0)
       const sib = shine ? L.irisRef : undefined, sibD = sib?.def
-      const lidShine = shine && this.irisLid && !!d.pivot && !!sibD && !!sibD.pivot && !!sibD.range && (sibD.range[0] > 0 || sibD.range[1] > 0)
+      const lidShine = shine && shineLive && this.irisLid && !!d.pivot && !!sibD && !!sibD.pivot && !!sibD.range && (sibD.range[0] > 0 || sibD.range[1] > 0)
       const lidTrack = lidIris || lidShine
       if (lidIris) iy += this.irisDrop * (1 - squash) * ((L.pivC ?? d.pivot![1]) - (d.y + d.h / 2))
       else if (lidShine) iy += this.irisDrop * (1 - squash) * ((sib!.pivC ?? sibD!.pivot![1]) - (sibD!.y + sibD!.h / 2))
       // how far it sits off its eye patch: a glance, jelly bounce, and the lid's travel over it
       const jSq = iris && jEye && d.range && (d.range[0] > 0 || d.range[1] > 0) ? jEye.sq : 0
       if (iris) L.soft = Math.min(1, Math.hypot(ix, iy) + Math.abs(jSq) * 12 + (lidIris ? (1 - squash) * d.h / 2 : 0))
-      else if (shine && sib) L.soft = Math.max(sib.soft, jEye ? Math.min(1, Math.hypot(jEye.sx, jEye.sy)) : 0)
+      else if (shine && sib && shineLive) L.soft = Math.max(sib.soft, jEye ? Math.min(1, Math.hypot(jEye.sx, jEye.sy)) : 0)
       // eyelash end-of-blink damped overshoot on upper lid (y < py); LashSpring owns lidCurve eyes, jEye.lo covers classic eyes
       const lashOff = !this.kfOff && role.startsWith('eye_')
         ? (L.pivY
           ? (eyeSide === 'L' ? this.lashSpring?.l ?? 0 : eyeSide === 'R' ? this.lashSpring?.r ?? 0 : 0)
           : (jEye ? 0.88 * jEye.lo * smooth(0.15, 0.55, open) : 0))
         : 0
-      // highlights breathe, sparkle, and pulse with water-droplet jelly; strictly 1 at rest (time === 0)
-      const twBase = shine && !this.kfOff && this.time > 0 ? twinkle(this.time + (eyeSide === 'R' ? 1.3 : 0)) : 1
+      // highlights breathe and now and then sparkle, each eye on its own phase: with tuning.eyeShine (strictly 1 at rest,
+      // time 0), else on a model with chains as always; and they pulse with the eyes' jelly when that is on
+      const twBase = !shine ? 1
+        : shineLive ? (!this.kfOff && this.time > 0 ? twinkle(this.time + (eyeSide === 'R' ? 1.3 : 0)) : 1)
+        : this.chained ? twinkle(this.time + (eyeSide === 'R' ? 1.3 : 0)) : 1
       const tw = shine && jEye ? twBase * (1 + jEye.sp) : twBase
       const tcx = d.x + d.w / 2, tcy = d.y + d.h / 2
       // a layer hanging from one point: where the head puts that point, turned with the head's roll
@@ -2203,8 +2194,8 @@ export class Puppet {
       const irEmo = iris && d.range && (d.range[0] > 0 || d.range[1] > 0) ? talkC.irisEmotionScale : 1
       const irSx = (1 - 0.55 * jSq) * irEmo, irSy = (1 + jSq) * irEmo
       const cheekOn = d.id === 'face' && talkC.cheekLiftPx > 0
-      const glassesOn = (d.id === 'glasses' || d.role === 'glasses') && !this.kfOff && (this.facialRelief ?? 1) > 0 && !(this.keys?.length > 0)
-      const glassesGain = glassesOn ? Math.min(1.5, this.facialRelief ?? 1) : 0
+      const glassesOn = (d.id === 'glasses' || d.role === 'glasses') && !this.kfOff && (this.tuning.facialRelief ?? 0) > 0 && !(this.keys?.length > 0)
+      const glassesGain = glassesOn ? Math.min(1.5, this.tuning.facialRelief ?? 0) : 0
       for (let i = 0; i < n; i++) {
         let x = r[2 * i], y = r[2 * i + 1]
         if (tw !== 1) { x = tcx + (x - tcx) * tw; y = tcy + (y - tcy) * tw }
@@ -2615,8 +2606,7 @@ export class Puppet {
     }
     let ref = 0
     const hasSepBlend = typeof gl.blendFuncSeparate === 'function'
-    const effShadow = this.tuning.bangsShadow !== undefined ? this.tuning.bangsShadow : (this.bangsShadow ?? 1)
-    const effGloss = this.tuning.hairGloss !== undefined ? this.tuning.hairGloss : (this.hairGloss ?? 1)
+    const effShadow = this.tuning.bangsShadow ?? 0, effGloss = this.tuning.hairGloss ?? 0  // unset: off
     const shadowOn = hasSepBlend && effShadow > 0 && this.physicsScale > 0 && !this.headHidden && !this.only
       && this.bangsDepth > 0 && this.model.profile?.id !== 'mascot'
       && !this.hidden.has('face') && !this.hidden.has('front_hair')

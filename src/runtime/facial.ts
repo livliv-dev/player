@@ -51,7 +51,7 @@ export class LashSpring {
 
   /** detect rapid blink-open completion once per frame and impart damped overshoot impulse */
   trigger(dt: number, openL: number, openR: number, active: boolean, rawGain: number | undefined, physicsScale: number): void {
-    const gain = typeof rawGain === 'number' && Number.isFinite(rawGain) && rawGain >= 0 ? Math.min(1.5, rawGain) : 1
+    const gain = typeof rawGain === 'number' && Number.isFinite(rawGain) && rawGain >= 0 ? Math.min(1.5, rawGain) : 0  // unset: off
     if (!active || gain <= 0 || !(dt > 0)) {
       this.l = 0; this.lv = 0; this.r = 0; this.rv = 0
       this.prevL = openL; this.prevR = openR

@@ -185,9 +185,15 @@
         "parts_ear": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the ears' motion, times parts (the product at most 2); 0 off." },
         "parts_cheek": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the cheeks' give, times parts (the product at most 2); 0 off." },
         "parts_mass": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.3: the masses' sway, times parts (the product at most 2); 0 off." },
-        "lash_bounce": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: eyelash end-of-blink damped bounce on lidCurve models; 0 off, 1 default." },
-        "hair_gloss": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: 2.5D dynamic anime hair specular gloss and turn shading intensity; 0 off, 1 default." },
-        "bangs_shadow": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: 2.5D dynamic bangs cast shadow onto the face; 0 off, 1 default." }
+        "lash_bounce": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: the eyelashes' bounce at the end of a blink, on a model with lid curves; missing or 0 off, 1 the designed strength." },
+        "hair_gloss": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: hair gloss, far-cheek shading and eye-socket depth as the head turns; missing or 0 off, 1 the designed strength." },
+        "bangs_shadow": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: the bangs' shadow on the forehead; missing or 0 off, 1 the designed strength." },
+        "facial_relief": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: depth in the face and the shoulders' twist as the head turns; missing or 0 off, 1 the designed strength." },
+        "full_body_wave": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: a full-body model's hem wave and flare, and the waist's lean into a turn; missing or 0 off, 1 the designed strength." },
+        "hair_wave": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: the hair's sides move on their own, with a wave along the strands; missing or 0 off, 1 the designed strength." },
+        "talk_coupling": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: eyes, brows and cheeks move a little with the mouth while talking and smiling; missing or 0 off, 1 the designed strength." },
+        "eye_jelly": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: the eyes' give when the head moves fast; missing or 0 off, 1 the designed strength." },
+        "eye_shine": { "type": "number", "minimum": 0, "maximum": 10, "description": "4.4: the eye highlights follow the gaze, twinkle and stay on the iris through a half-blink on a model without hair chains too; missing or 0 off, above 0 on." }
       },
       "patternProperties": { "^x-": {} },
       "additionalProperties": false

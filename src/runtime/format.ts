@@ -164,7 +164,7 @@ function check(m: ModelDef) {
     nums(line.x, n, n, 'a brow line'); nums(line.bottom ?? [], n, n, 'a brow line'); nums(line.lid ?? [], n, n, 'a brow line')
     if (line.cap != null) nums(line.cap, n, n, 'a brow line')
   }
-  fields(m.tuning, 'turn nod hair blink expr mouth breath hairFront hairBack hairSway hairRest fringe lashBounce hairGloss bangsShadow', 'tuning')
+  fields(m.tuning, 'turn nod hair blink expr mouth breath hairFront hairBack hairSway hairRest fringe lashBounce hairGloss bangsShadow lash_bounce hair_gloss bangs_shadow facial_relief full_body_wave hair_wave talk_coupling eye_jelly eye_shine', 'tuning')
   if (m.brow_style != null) {
     if (typeof m.brow_style !== 'object' || Array.isArray(m.brow_style)) bad('brow_style is not an object')
     const bs = m.brow_style as Record<string, unknown>
@@ -247,7 +247,8 @@ interface V4Layer extends Omit<LayerDef, 'name' | 'depth'> { depth?: number; lab
 interface V4 {
   format: string; version: number; name: string; meta: ModelMeta; requires?: string[]; files?: ModelFiles
   canvas: [number, number]; profile?: { id: string; facing?: string; glasses?: boolean }
-  rig?: ModelDef['rig']; tuning?: Partial<Tuning> & { hair_front?: number; hair_back?: number; hair_sway?: number; hair_rest?: number; parts_ear?: number; parts_cheek?: number; parts_mass?: number; lash_bounce?: number; hair_gloss?: number; bangs_shadow?: number }
+  rig?: ModelDef['rig']; tuning?: Partial<Tuning> & { hair_front?: number; hair_back?: number; hair_sway?: number; hair_rest?: number; parts_ear?: number; parts_cheek?: number; parts_mass?: number; lash_bounce?: number; hair_gloss?: number; bangs_shadow?: number
+    facial_relief?: number; full_body_wave?: number; hair_wave?: number; talk_coupling?: number; eye_jelly?: number; eye_shine?: number }
   brow_style?: ModelDef['brow_style']
   anchors: ModelDef['anchors']; expressions?: { id: string; label: Labels; hotkey?: string }[]; toggles?: ToggleDef[]; layers: V4Layer[]
 }
@@ -269,12 +270,16 @@ function lower(m: V4, lang: string): ModelDef {
     ({ ...L, depth: L.depth ?? 0, name: label ? pickLabel(label, 'en', L.id) : L.id, ...(expression ? { param: expression } : {}) }) as LayerDef)
   let tuning: Partial<Tuning> | undefined
   if (m.tuning) {
-    const { hair_front, hair_back, hair_sway, hair_rest, parts_ear, parts_cheek, parts_mass, lash_bounce, hair_gloss, bangs_shadow, ...t } = m.tuning
+    const { hair_front, hair_back, hair_sway, hair_rest, parts_ear, parts_cheek, parts_mass, lash_bounce, hair_gloss, bangs_shadow,
+      facial_relief, full_body_wave, hair_wave, talk_coupling, eye_jelly, eye_shine, ...t } = m.tuning
     tuning = { ...t, ...(hair_front !== undefined ? { hairFront: hair_front } : {}), ...(hair_back !== undefined ? { hairBack: hair_back } : {}),
       ...(hair_sway !== undefined ? { hairSway: hair_sway } : {}), ...(hair_rest !== undefined ? { hairRest: hair_rest } : {}),
       ...(parts_ear !== undefined ? { partsEar: parts_ear } : {}), ...(parts_cheek !== undefined ? { partsCheek: parts_cheek } : {}),
       ...(parts_mass !== undefined ? { partsMass: parts_mass } : {}), ...(lash_bounce !== undefined ? { lashBounce: lash_bounce } : {}),
-      ...(hair_gloss !== undefined ? { hairGloss: hair_gloss } : {}), ...(bangs_shadow !== undefined ? { bangsShadow: bangs_shadow } : {}) }
+      ...(hair_gloss !== undefined ? { hairGloss: hair_gloss } : {}), ...(bangs_shadow !== undefined ? { bangsShadow: bangs_shadow } : {}),
+      ...(facial_relief !== undefined ? { facialRelief: facial_relief } : {}), ...(full_body_wave !== undefined ? { fullBodyWave: full_body_wave } : {}),
+      ...(hair_wave !== undefined ? { hairWave: hair_wave } : {}), ...(talk_coupling !== undefined ? { talkCoupling: talk_coupling } : {}),
+      ...(eye_jelly !== undefined ? { eyeJelly: eye_jelly } : {}), ...(eye_shine !== undefined ? { eyeShine: eye_shine } : {}) }
   }
   const p = m.profile
   const mark = m.meta?.watermark
