@@ -1,0 +1,10 @@
+.git
+.github
+node_modules
+dist
+characters/*.livliv
+graphify-out
+.env
+.env.*
+!.env.example
+*.log
