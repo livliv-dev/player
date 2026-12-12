@@ -119,6 +119,10 @@ URL でそのまま読み込めます：`https://livliv-dev.github.io/player/cha
 
 AI を使ったキャラクター制作のツール群、[プレイヤーとその再生プロトコル](https://github.com/livliv-dev/player)、そして[キャラクターをお披露目できる舞台](https://github.com/livliv-dev/vtuber-stage)をオープンソース化しています。何か作ったら、[Discord](https://discord.gg/ac5qF36T2H) や [X](https://x.com/livliv_ai) で見せてください。
 
+## 互換ツール
+
+`@livliv-dev/player/import` は、階層付き `.psd` や `.k2d` に加え、[LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio)・[KomaRig](https://github.com/haskaomni/koma-rig)・[nano-banana-3-live2d-rig](https://github.com/fanhhh1103/nano-banana-3-live2d-rig)・[LobeHub Live2D Studio](https://github.com/lobehub/lobe-live2d-studio) などのオープンソースツールが出力するパーツ構成もブラウザ上でそのまま読み込めます（形式解析のみ・ご自身のキャラクター素材で各プロジェクトのライセンスに従ってお使いください）。
+
 <details>
 <summary><b>細かいこと</b>：キャラクターのライセンス、AI、Live2D、埋め込み、開発</summary>
 

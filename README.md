@@ -132,6 +132,10 @@ We're open-sourcing our AI tools for character creation, [the player and its pla
 and [a stage where your characters can meet an audience](https://github.com/livliv-dev/vtuber-stage).
 Made something with it? Show us on [Discord](https://discord.gg/ac5qF36T2H) or [X](https://x.com/livliv_ai).
 
+## Plays well with
+
+`@livliv-dev/player/import` reads layered `.psd` files, `.k2d` bundles, and layered character folders from open-source tools including [LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio), [KomaRig](https://github.com/haskaomni/koma-rig), [nano-banana-3-live2d-rig](https://github.com/fanhhh1103/nano-banana-3-live2d-rig) and [LobeHub Live2D Studio](https://github.com/lobehub/lobe-live2d-studio), all parsed client-side. Bring your own artwork and follow each project's licence.
+
 <details>
 <summary><b>The fine print</b>: character licence, AI, Live2D, embedding, developing</summary>
 

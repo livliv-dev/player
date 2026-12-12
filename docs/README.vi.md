@@ -119,6 +119,10 @@ Chúng tôi mong ai cũng có thể tạo nên nhân vật từ trí tưởng t�
 
 Chúng tôi đang mở mã nguồn cho bộ công cụ tạo nhân vật bằng AI, [trình phát và giao thức phát đi kèm](https://github.com/livliv-dev/player), cùng [một sân khấu để những nhân vật ấy ra mắt khán giả](https://github.com/livliv-dev/vtuber-stage). Làm được gì hay ho? Khoe với chúng tôi trên [Discord](https://discord.gg/ac5qF36T2H) hoặc [X](https://x.com/livliv_ai) nhé.
 
+## Tương thích hệ sinh thái
+
+`@livliv-dev/player/import` đọc trực tiếp file `.psd` phân lớp, gói `.k2d` và thư mục nhân vật từ các công cụ mã nguồn mở như [LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio), [KomaRig](https://github.com/haskaomni/koma-rig), [nano-banana-3-live2d-rig](https://github.com/fanhhh1103/nano-banana-3-live2d-rig) và [LobeHub Live2D Studio](https://github.com/lobehub/lobe-live2d-studio) — tất cả đều phân tích hoàn toàn trên trình duyệt; hãy dùng tác phẩm của riêng bạn và tuân thủ giấy phép của từng dự án.
+
 <details>
 <summary><b>Điều khoản nhỏ</b>: giấy phép nhân vật, AI, Live2D, nhúng, phát triển</summary>
 
