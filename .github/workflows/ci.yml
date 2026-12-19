@@ -3,10 +3,15 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -36,3 +41,77 @@ jobs:
       - run: npm run build
       - run: npx playwright-core install firefox webkit
       - run: npm run test:engines
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Install image smoke dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          platforms: linux/amd64
+          tags: player:test
+          cache-from: type=gha,scope=player-web
+          cache-to: type=gha,mode=max,scope=player-web
+
+      - name: Run and smoke-test image
+        run: |
+          docker run -d --name player-test -p 127.0.0.1:8080:8080 player:test
+          trap 'docker logs player-test || true; docker rm -f player-test || true' EXIT
+
+          for i in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' player-test)
+            [ "$status" = "healthy" ] && break
+            sleep 1
+          done
+          test "$status" = "healthy"
+
+          npx playwright-core install --with-deps chromium-headless-shell
+          IMAGE_URL=http://127.0.0.1:8080 npm run test:image
+
+      - name: Docker metadata
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=sha,prefix=sha-,format=long
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push tested image
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        run: |
+          for tag in ${{ steps.meta.outputs.tags }}; do
+            docker tag player:test "$tag"
+            docker push "$tag"
+          done
