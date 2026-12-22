@@ -5,3 +5,8 @@ dist/
 example/model/
 # made by the build (scripts/pack-characters.mjs)
 characters/*.livliv
+
+# local Docker Compose environment
+.env
+.env.*
+!.env.example
